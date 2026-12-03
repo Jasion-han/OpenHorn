@@ -62,3 +62,11 @@ block2 = { version = "0.6", default-features = false, features = ["std"] }
 [target.'cfg(unix)'.dependencies]
 # Safe native diagnostic locking/no-follow creation; already in the dependency graph.
 libc = "0.2"
+
+# Reduce target/debug disk footprint and speed up linking by omitting debuginfo
+# for third-party crates while keeping file/line info for app stack traces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
