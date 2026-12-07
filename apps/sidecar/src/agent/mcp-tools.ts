@@ -39,13 +39,28 @@ const TOOL_CALL_TIMEOUT_MS = 60_000;
 // combined built-in + MCP tool count at 120 to keep headroom under that limit.
 export const MAX_TOTAL_TOOLS = 120;
 
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms),
-    ),
-  ]);
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error(`${label} cancelled`));
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let onAbort: (() => void) | null = null;
+  const racePromise = new Promise<T>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    if (signal) {
+      onAbort = () => reject(new Error(`${label} cancelled`));
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+  return Promise.race([promise, racePromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  });
 }
 
 function asStringRecord(value: unknown): Record<string, string> | undefined {
@@ -126,15 +141,20 @@ async function connectServer(
       label: tool.name,
       description: tool.description || `MCP tool "${tool.name}" from ${serverName}.`,
       parameters: (tool.inputSchema ?? { type: "object", properties: {} }) as unknown as TSchema,
-      execute: async (_toolCallId, params) => {
+      execute: async (_toolCallId, params, signal) => {
         try {
           const result = await withTimeout(
-            client.callTool({
-              name: tool.name,
-              arguments: (params ?? {}) as Record<string, unknown>,
-            }),
+            client.callTool(
+              {
+                name: tool.name,
+                arguments: (params ?? {}) as Record<string, unknown>,
+              },
+              undefined,
+              signal ? { signal } : undefined,
+            ),
             TOOL_CALL_TIMEOUT_MS,
             `callTool ${serverName}/${tool.name}`,
+            signal,
           );
           return { content: [{ type: "text", text: extractText(result) }], details: undefined };
         } catch (error) {
@@ -216,8 +236,22 @@ type PoolEntry = {
 
 const pool = new Map<string, PoolEntry>();
 
+function stableSerialize(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableSerialize(item)).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`)
+    .join(",")}}`;
+}
+
 function configFingerprint(config: Record<string, unknown>): string {
-  return JSON.stringify(config, Object.keys(config).sort());
+  return stableSerialize(config);
 }
 
 function scheduleEviction(serverName: string, entry: PoolEntry) {

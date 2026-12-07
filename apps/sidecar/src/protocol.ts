@@ -188,6 +188,7 @@ export const AgentRunParamsSchema = z.object({
   targetMcpServer: z.string().trim().min(1).max(200).optional(),
   attachments: z.array(AttachmentPartSchema).optional(),
   skills: z.array(SkillMetaSchema).optional(),
+  tokenBudgetPerRun: z.number().int().positive().max(10_000_000).optional(),
 });
 
 export const AgentCancelParamsSchema = z.object({

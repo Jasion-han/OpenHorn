@@ -65,6 +65,42 @@ export function getForbiddenWorkspaceRoots(homeDirOverride?: string): string[] {
   ];
 }
 
+/**
+ * Sensitive system and credential directories whose entire subtrees are never
+ * acceptable as a workspace root (e.g. `/etc/ssh`, `~/.ssh/config.d`,
+ * `~/.aws/sso`, `~/Library/Application Support/...`).
+ */
+export function getForbiddenWorkspaceSubtrees(homeDirOverride?: string): string[] {
+  const home = homeDirOverride ?? os.homedir();
+  const homeChildren = (children: string[]) => children.map((child) => path.join(home, child));
+  return [
+    "/bin",
+    "/sbin",
+    "/etc",
+    "/usr",
+    "/dev",
+    "/private/etc",
+    "/System",
+    "/root",
+    "/boot",
+    "/proc",
+    "/sys",
+    "C:\\Windows",
+    "C:\\Program Files",
+    "C:\\Program Files (x86)",
+    ...homeChildren([
+      ".ssh",
+      ".aws",
+      ".gnupg",
+      ".config",
+      ".kube",
+      ".docker",
+      "Library/Keychains",
+      "Library/Application Support",
+    ]),
+  ];
+}
+
 export class ForbiddenWorkspaceRootError extends Error {
   constructor(root: string) {
     super(`Workspace root is not allowed: ${root}`);
@@ -79,6 +115,12 @@ export async function canonicalizeWorkspaceRoot(root: string): Promise<string> {
   const forbidden = getForbiddenWorkspaceRoots();
   for (const denied of forbidden) {
     if (real === denied) {
+      throw new ForbiddenWorkspaceRootError(real);
+    }
+  }
+  const forbiddenSubtrees = getForbiddenWorkspaceSubtrees();
+  for (const deniedSubtree of forbiddenSubtrees) {
+    if (isInside(deniedSubtree, real)) {
       throw new ForbiddenWorkspaceRootError(real);
     }
   }
@@ -138,6 +180,43 @@ export async function assertExistingPathInsideWorkspace(input: {
   const rp = await realpath(input.resolvedPath);
   if (!isInside(input.workspaceRoot, rp)) {
     throw new Error("Path escapes workspace");
+  }
+}
+
+/**
+ * Verifies that `candidatePath` stays inside `rootDir` even after following
+ * symlinks. If the target does not exist yet (speculative read), validates the
+ * deepest existing ancestor so a symlinked directory cannot escape `rootDir`.
+ */
+export async function assertReadPathInsideRoot(input: {
+  rootDir: string;
+  candidatePath: string;
+}): Promise<void> {
+  let realRoot: string;
+  try {
+    realRoot = await realpath(input.rootDir);
+  } catch {
+    realRoot = path.resolve(input.rootDir);
+  }
+
+  let current = path.resolve(input.candidatePath);
+  while (true) {
+    try {
+      const rp = await realpath(current);
+      if (!isInside(realRoot, rp)) {
+        throw new Error("Path escapes workspace");
+      }
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        throw error;
+      }
+      const next = path.dirname(current);
+      if (next === current) {
+        throw new Error("Path escapes workspace");
+      }
+      current = next;
+    }
   }
 }
 

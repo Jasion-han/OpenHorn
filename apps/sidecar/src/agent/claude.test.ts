@@ -79,6 +79,22 @@ describe("checkSdkFsToolPath", () => {
     expect(result).not.toBe(null);
   });
 
+  test("denies Read through a planted symlink escaping the workspace", async () => {
+    const baseTemp = await canonicalizeWorkspaceRoot(
+      mkdtempSync(path.join(os.tmpdir(), "openhorn-attack-read-")),
+    );
+    const root = path.join(baseTemp, "ws");
+    mkdirSync(root);
+    const outside = path.join(baseTemp, "outside");
+    mkdirSync(outside);
+    const target = path.join(outside, "secret.txt");
+    writeFileSync(target, "TOP_SECRET");
+    symlinkSync(target, path.join(root, "link.txt"));
+
+    const result = await checkSdkFsToolPath("Read", { file_path: "link.txt" }, root);
+    expect(result).not.toBe(null);
+  });
+
   test("returns null for tools that have no file path (Bash is handled separately)", async () => {
     const root = await canonicalizeWorkspaceRoot(
       mkdtempSync(path.join(os.tmpdir(), "openhorn-claude-")),

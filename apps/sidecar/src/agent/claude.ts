@@ -7,6 +7,7 @@ import { modelSupportsVision } from "shared/vision";
 import { type CheckpointSession, ensureCheckpointBackup, finalizeCheckpoint } from "../checkpoints";
 import { classifyBashCommandRisk } from "../shell-risk";
 import {
+  assertReadPathInsideRoot,
   resolvePathInsideWorkspace,
   resolveWritePathInsideWorkspace,
   toWorkspaceRelative,
@@ -124,7 +125,14 @@ export async function checkSdkFsToolPath(
       : path.resolve(workspaceRoot, filePath);
     for (const root of readAllowRoots) {
       const r = path.resolve(root);
-      if (abs === r || abs.startsWith(`${r}${path.sep}`)) return null;
+      if (abs === r || abs.startsWith(`${r}${path.sep}`)) {
+        try {
+          await assertReadPathInsideRoot({ rootDir: r, candidatePath: abs });
+          return null;
+        } catch (error) {
+          return error instanceof Error ? error.message : "Path escapes workspace";
+        }
+      }
     }
   }
 
@@ -138,13 +146,13 @@ export async function checkSdkFsToolPath(
         targetPath: relative,
       });
     } else {
-      // Read: lexical check is enough — we don't follow symlinks for read,
-      // and assertExistingPathInsideWorkspace would block too aggressively
-      // when the model speculatively reads non-existent files.
-      resolvePathInsideWorkspace({
+      // Read: lexical check plus realpath verification on the existing file
+      // (or deepest existing ancestor) so workspace symlinks cannot read outside.
+      const lexical = resolvePathInsideWorkspace({
         workspaceRoot,
         targetPath: relative,
       });
+      await assertReadPathInsideRoot({ rootDir: workspaceRoot, candidatePath: lexical });
     }
     return null;
   } catch (error) {
@@ -314,7 +322,7 @@ function buildAnthropicTools(opts?: {
     },
   ];
 
-  if (opts?.webSearchEnabled !== false) {
+  if (opts?.webSearchEnabled === true) {
     tools.push(
       {
         name: "WebSearch",
@@ -474,9 +482,9 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
   const finalSystem = buildAnthropicSystem(isOAuth ? await resolveClaudeBillingMarker() : null, [
     buildAgentSystemPrompt({
       cwd: input.cwd,
-      permissionMode: input.permissionMode ?? "full-access",
-      webFetchAvailable: input.webSearchEnabled !== false,
-      webSearchTool: input.webSearchEnabled !== false ? "WebSearch" : undefined,
+      permissionMode: input.permissionMode ?? "default",
+      webFetchAvailable: input.webSearchEnabled === true,
+      webSearchTool: input.webSearchEnabled === true ? "WebSearch" : undefined,
       extra: buildSkillsPromptSection(input.skills ?? [], "Read"),
     }),
     buildReActBehaviorSection(),
@@ -691,10 +699,8 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
         }
 
         // --- Bash approval for risky commands (default mode only) ---
-        // Full-access skips the risk gate entirely, matching the old SDK path
-        // (`permissionMode: "bypassPermissions"` never invoked canUseTool) and
-        // the Direct runtime's `executeTool` gating.
-        const permissionMode = input.permissionMode ?? "full-access";
+        // Default to fail-closed ("default") matching Direct / Codex / ACP.
+        const permissionMode = input.permissionMode ?? "default";
         if (block.name === "Bash" && permissionMode !== "full-access") {
           const cmd = typeof toolInput.command === "string" ? toolInput.command : "";
           const risk = classifyBashCommandRisk(cmd);
@@ -726,18 +732,19 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
         }
 
         // --- Checkpoint backup for file-modifying tools (before execution) ---
-        // Mirrors the old PreToolUse hook: convert the absolute path to a
-        // workspace-relative one so ensureCheckpointBackup can normalise it.
-        const filePath = extractTargetFilePath(block.name, toolInput);
-        if (filePath) {
-          try {
-            const relPath = toWorkspaceRelative(input.checkpoint.workspaceRoot, filePath);
-            await ensureCheckpointBackup(input.checkpoint, relPath);
-          } catch (error) {
-            console.error(
-              `[claude-agent] checkpoint backup failed for ${filePath}:`,
-              error instanceof Error ? error.message : error,
-            );
+        // Only back up Write/Edit (never Read, which would pollute checkpoints).
+        if (block.name === "Write" || block.name === "Edit") {
+          const filePath = extractTargetFilePath(block.name, toolInput);
+          if (filePath) {
+            try {
+              const relPath = toWorkspaceRelative(input.checkpoint.workspaceRoot, filePath);
+              await ensureCheckpointBackup(input.checkpoint, relPath);
+            } catch (error) {
+              console.error(
+                `[claude-agent] checkpoint backup failed for ${filePath}:`,
+                error instanceof Error ? error.message : error,
+              );
+            }
           }
         }
 

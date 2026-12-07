@@ -75,6 +75,9 @@ test("shell preserves output, exit failures, timeout and buffer limits", async (
   try {
     expect(await runShellCommand("printf out; printf err >&2", cwd, options)).toBe("out\nerr");
     expect(await runShellCommand("exit 3", cwd, options)).toContain("Error:");
+    const failingWithOutput = await runShellCommand("printf partial; exit 2", cwd, options);
+    expect(failingWithOutput).toContain("partial");
+    expect(failingWithOutput).toContain("exit code 2");
     expect(await runShellCommand("sleep 2", cwd, { ...options, timeoutMs: 20 })).toContain(
       "timed out",
     );

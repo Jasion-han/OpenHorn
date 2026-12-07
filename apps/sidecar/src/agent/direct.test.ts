@@ -114,6 +114,18 @@ describe("direct fs tools workspace boundary", () => {
     expect(result.startsWith("Error:")).toBe(true);
   });
 
+  test("edit_file preserves replacement dollar sequences literally", async () => {
+    const cwd = await makeWorkspace();
+    writeFileSync(path.join(cwd, "code.ts"), "const x = OLD;");
+    const result = await executeTool(
+      "edit_file",
+      { path: "code.ts", old_string: "OLD", new_string: "'$& $$ $`'" },
+      cwd,
+    );
+    expect(result).toBe("File edited: code.ts");
+    expect(readFileSync(path.join(cwd, "code.ts"), "utf-8")).toBe("const x = '$& $$ $`';");
+  });
+
   test("write_file writes inside the workspace", async () => {
     const cwd = await makeWorkspace();
     const result = await executeTool(

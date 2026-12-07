@@ -17,8 +17,10 @@ export async function runShellCommand(
       env: sanitizeChildEnv(process.env),
     });
     let failure: string | undefined;
-    let stdout: Buffer = Buffer.alloc(0);
-    let stderr: Buffer = Buffer.alloc(0);
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutLen = 0;
+    let stderrLen = 0;
     const stop = (reason: string) => {
       failure ??= reason;
       try {
@@ -34,16 +36,21 @@ export async function runShellCommand(
     const timer = setTimeout(() => stop("Command timed out"), options.timeoutMs);
     options.signal?.addEventListener("abort", cancel, { once: true });
     if (options.signal?.aborted) cancel();
-    const collect = (current: Buffer, chunk: Buffer): Buffer => {
-      const remaining = options.maxBuffer - current.length;
+    const collect = (chunks: Buffer[], currentLen: number, chunk: Buffer): number => {
+      const remaining = options.maxBuffer - currentLen;
       if (chunk.length > remaining) stop("Command output exceeded maxBuffer");
-      return Buffer.concat([current, chunk.subarray(0, Math.max(0, remaining))]);
+      if (remaining > 0) {
+        const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+        chunks.push(slice);
+        return currentLen + slice.length;
+      }
+      return currentLen;
     };
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout = collect(stdout, chunk);
+      stdoutLen = collect(stdoutChunks, stdoutLen, chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderr = collect(stderr, chunk);
+      stderrLen = collect(stderrChunks, stderrLen, chunk);
     });
     child.once("error", (error) => {
       failure = error.message;
@@ -51,13 +58,27 @@ export async function runShellCommand(
     child.once("close", (code) => {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", cancel);
-      const output = [stdout.toString().trim(), stderr.toString().trim()]
+      const output = [
+        Buffer.concat(stdoutChunks).toString().trim(),
+        Buffer.concat(stderrChunks).toString().trim(),
+      ]
         .filter(Boolean)
         .join("\n");
-      if (output) resolve(output);
-      else if (failure) resolve(`Error: ${failure}`);
-      else if (code) resolve(`Error: Command failed with exit code ${code}`);
-      else resolve("(no output)");
+      if (failure === "Command output exceeded maxBuffer") {
+        resolve(output || `Error: ${failure}`);
+      } else if (failure) {
+        resolve(output ? `${output}\n\nError: ${failure}` : `Error: ${failure}`);
+      } else if (code) {
+        resolve(
+          output
+            ? `${output}\n\nError: Command failed with exit code ${code}`
+            : `Error: Command failed with exit code ${code}`,
+        );
+      } else if (output) {
+        resolve(output);
+      } else {
+        resolve("(no output)");
+      }
     });
   });
 }

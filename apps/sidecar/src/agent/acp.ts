@@ -474,47 +474,57 @@ async function handlePermissionRequest(
       ? (toolCall.rawInput as Record<string, unknown>)
       : {};
 
-  // Same policy as the Claude runtime's canUseTool: only shell execution is
-  // risk-gated; everything else is auto-allowed because file access is already
-  // workspace-bounded by the client fs handlers.
+  // Fail-closed in default permission mode: only clearly read-only kinds are
+  // auto-allowed; shell execution checks the allow-list and mutating/unknown
+  // kinds require user approval.
+  const READ_ONLY_KINDS = new Set(["read", "search", "think", "fetch"]);
   let decisionReason: string | undefined;
-  if (toolCall.kind === "execute" && turn.permissionMode !== "full-access") {
-    const command = typeof rawInput.command === "string" ? rawInput.command : "";
-    const risk = classifyBashCommandRisk(command);
-    if (risk.level !== "allow") {
-      decisionReason = risk.reason;
-      const respond = (allow: boolean): acp.RequestPermissionResponse => {
-        const optionId = pickPermissionOption(params.options, allow);
-        return optionId
-          ? { outcome: { outcome: "selected", optionId } }
-          : { outcome: { outcome: "cancelled" } };
-      };
-      return new Promise<acp.RequestPermissionResponse>((resolve) => {
-        turn.pendingPermissions.add(resolve);
-        turn
-          .requestApproval(
-            {
-              toolUseId: toolCall.toolCallId || crypto.randomUUID(),
-              toolName: toolCall.title || "execute",
-              toolInput: rawInput,
-              decisionReason,
-            },
-            turn.approvals.signal,
-          )
-          .then((allow) => {
-            // Already answered "cancelled" by an abort — the protocol forbids a
-            // second response.
-            if (!turn.pendingPermissions.has(resolve)) return;
-            turn.pendingPermissions.delete(resolve);
-            resolve(respond(allow));
-          })
-          .catch(() => {
-            if (!turn.pendingPermissions.has(resolve)) return;
-            turn.pendingPermissions.delete(resolve);
-            resolve({ outcome: { outcome: "cancelled" } });
-          });
-      });
+  let needsApproval = false;
+  if (turn.permissionMode !== "full-access") {
+    if (toolCall.kind === "execute") {
+      const command = typeof rawInput.command === "string" ? rawInput.command : "";
+      const risk = classifyBashCommandRisk(command);
+      if (risk.level !== "allow") {
+        needsApproval = true;
+        decisionReason = risk.reason;
+      }
+    } else if (!toolCall.kind || !READ_ONLY_KINDS.has(toolCall.kind)) {
+      needsApproval = true;
+      decisionReason = `ACP tool action requires approval: ${toolCall.kind || "unknown"}`;
     }
+  }
+  if (needsApproval) {
+    const respond = (allow: boolean): acp.RequestPermissionResponse => {
+      const optionId = pickPermissionOption(params.options, allow);
+      return optionId
+        ? { outcome: { outcome: "selected", optionId } }
+        : { outcome: { outcome: "cancelled" } };
+    };
+    return new Promise<acp.RequestPermissionResponse>((resolve) => {
+      turn.pendingPermissions.add(resolve);
+      turn
+        .requestApproval(
+          {
+            toolUseId: toolCall.toolCallId || crypto.randomUUID(),
+            toolName: toolCall.title || toolCall.kind || "execute",
+            toolInput: rawInput,
+            decisionReason,
+          },
+          turn.approvals.signal,
+        )
+        .then((allow) => {
+          // Already answered "cancelled" by an abort — the protocol forbids a
+          // second response.
+          if (!turn.pendingPermissions.has(resolve)) return;
+          turn.pendingPermissions.delete(resolve);
+          resolve(respond(allow));
+        })
+        .catch(() => {
+          if (!turn.pendingPermissions.has(resolve)) return;
+          turn.pendingPermissions.delete(resolve);
+          resolve({ outcome: { outcome: "cancelled" } });
+        });
+    });
   }
 
   const optionId = pickPermissionOption(params.options, true);
@@ -802,25 +812,31 @@ export async function runAcpAgent(input: RunAcpAgentInput): Promise<void> {
     return;
   }
 
-  const promptText = withRunInstructions(
-    withConversationHistory(
-      appendAttachmentContext(input.prompt, input.attachments),
-      input.conversationHistory,
-      { ...input, protocol: "acp" },
-    ),
-    input.systemPrompt,
-  );
-
   // Reuse the conversation's live agent process when the desktop passed the
   // session id back (the same slot the Claude runtime uses for SDK resume).
   const configKey = configKeyOf(input.agent, input.cwd);
   let entry: AcpEntry | null = null;
+  let reusedLiveSession = false;
   if (input.acpSessionId) {
     const existing = entries.get(input.acpSessionId);
     if (existing && !existing.dead && existing.configKey === configKey && !existing.turn) {
       entry = existing;
+      reusedLiveSession = true;
     }
   }
+
+  // Only replay conversation history when starting a fresh session; a live
+  // reused ACP session already retains prior turns internally.
+  const basePrompt = appendAttachmentContext(input.prompt, input.attachments);
+  const promptText = withRunInstructions(
+    reusedLiveSession
+      ? basePrompt
+      : withConversationHistory(basePrompt, input.conversationHistory, {
+          ...input,
+          protocol: "acp",
+        }),
+    input.systemPrompt,
+  );
 
   if (!entry) {
     try {
@@ -934,10 +950,13 @@ export async function runAcpAgent(input: RunAcpAgentInput): Promise<void> {
     }
 
     if (abortController.signal.aborted) return;
+    let promptError: unknown = null;
     const promptDone = entry.session.prompt(promptText);
-    // The stop message below is the real completion signal; this catch only
-    // prevents an unhandled rejection when the connection dies mid-turn.
-    promptDone.catch(() => {});
+    // Track JSON-RPC prompt errors so we can surface them instead of treating
+    // every rejection as a dead agent process.
+    promptDone.catch((err) => {
+      promptError = err;
+    });
 
     // `closed` REJECTS when the connection is torn down with an error — which
     // is exactly what destroyEntry's close() produces when the cancel grace
@@ -948,12 +967,29 @@ export async function runAcpAgent(input: RunAcpAgentInput): Promise<void> {
     );
     let updateCount = 0;
     for (;;) {
-      // nextUpdate() can also reject when the connection dies between races;
-      // fold that into the "closed" outcome instead of throwing out of the run.
+      // Distinguish JSON-RPC prompt failures from process/connection death.
       const message = await Promise.race([
-        entry.session.nextUpdate().catch(() => ({ kind: "closed" as const })),
+        entry.session.nextUpdate().catch((err) => ({
+          kind: "error" as const,
+          error: promptError ?? err,
+        })),
         connectionClosed,
       ]);
+      if (message.kind === "error") {
+        if (!abortController.signal.aborted) {
+          const detail =
+            message.error instanceof Error
+              ? message.error.message
+              : typeof message.error === "string"
+                ? message.error
+                : "ACP prompt 执行失败";
+          onEvent({ type: "error", content: `${detail}${stderrHint(entry)}` });
+        }
+        if (entry.dead) {
+          destroyEntry(entry);
+        }
+        break;
+      }
       if (message.kind === "closed") {
         if (!abortController.signal.aborted) {
           onEvent({ type: "error", content: `ACP agent 进程意外退出${stderrHint(entry)}` });

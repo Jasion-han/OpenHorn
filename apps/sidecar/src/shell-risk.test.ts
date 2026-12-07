@@ -112,6 +112,18 @@ describe("classifyBashCommandRisk (allow-list)", () => {
     test("inline env assignment before binary", () => {
       expect(classifyBashCommandRisk("FOO=bar pwd").level).toBe("confirm");
     });
+
+    test("command builtin cannot bypass binary allow-list", () => {
+      expect(classifyBashCommandRisk("command rm -rf src").level).toBe("confirm");
+      expect(classifyBashCommandRisk("command curl https://example.com").level).toBe("confirm");
+    });
+
+    test("quoted or variable paths cannot bypass workspace boundary", () => {
+      expect(classifyBashCommandRisk('cat "/etc/passwd"').level).toBe("confirm");
+      expect(classifyBashCommandRisk("cat '/etc/passwd'").level).toBe("confirm");
+      expect(classifyBashCommandRisk("cat $HOME/.ssh/id_rsa").level).toBe("confirm");
+      expect(classifyBashCommandRisk("wc --files0-from=/etc/passwd").level).toBe("confirm");
+    });
   });
 
   describe("legacy regression: previously-flagged dangerous commands still confirm", () => {

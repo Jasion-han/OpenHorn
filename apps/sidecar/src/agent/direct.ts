@@ -60,6 +60,7 @@ import {
   finalizeCheckpoint,
 } from "../checkpoints";
 import {
+  assertReadPathInsideRoot,
   resolvePathInsideWorkspace,
   resolveWritePathInsideWorkspace,
   toWorkspaceRelative,
@@ -194,22 +195,27 @@ export interface ExecuteToolOptions {
  * check. Throws on `..`/absolute/escape; callers turn the throw into a tool-error
  * string rather than crashing the agent. Mirrors claude.ts `checkSdkFsToolPath`.
  */
-function resolveReadPathInWorkspace(
+async function resolveReadPathInWorkspace(
   cwd: string,
   filePath: string,
   readAllowRoots: string[] = [],
-): string {
+): Promise<string> {
   // Skills live outside the workspace and are read in place by absolute path.
-  // Check them first, exactly as claude.ts does for its Read tool.
+  // Check them first, verifying realpath so symlinks inside skills cannot escape.
   if (readAllowRoots.length > 0) {
     const abs = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(cwd, filePath);
     for (const root of readAllowRoots) {
       const r = path.resolve(root);
-      if (abs === r || abs.startsWith(`${r}${path.sep}`)) return abs;
+      if (abs === r || abs.startsWith(`${r}${path.sep}`)) {
+        await assertReadPathInsideRoot({ rootDir: r, candidatePath: abs });
+        return abs;
+      }
     }
   }
   const relative = toWorkspaceRelative(cwd, filePath);
-  return resolvePathInsideWorkspace({ workspaceRoot: cwd, targetPath: relative });
+  const lexical = resolvePathInsideWorkspace({ workspaceRoot: cwd, targetPath: relative });
+  await assertReadPathInsideRoot({ rootDir: cwd, candidatePath: lexical });
+  return lexical;
 }
 
 /**
@@ -237,7 +243,10 @@ export async function executeTool(
     if (options?.permissionMode !== "full-access") {
       const { classifyBashCommandRisk } = await import("../shell-risk");
       const risk = classifyBashCommandRisk(command);
-      if (risk.level !== "allow" && options?.requestApproval) {
+      if (risk.level !== "allow") {
+        if (!options?.requestApproval) {
+          return "Error: Command requires user approval";
+        }
         const allowed = await options.requestApproval({
           toolName: "bash",
           toolInput: { command },
@@ -259,7 +268,7 @@ export async function executeTool(
     const filePath = typeof input.path === "string" ? input.path.trim() : "";
     if (!filePath) return "Error: path is required";
     try {
-      const resolved = resolveReadPathInWorkspace(cwd, filePath, options?.readAllowRoots);
+      const resolved = await resolveReadPathInWorkspace(cwd, filePath, options?.readAllowRoots);
       const content = await readFile(resolved, "utf-8");
       return content.length > MAX_READ_CHARS
         ? `${content.slice(0, MAX_READ_CHARS)}\n...(truncated)`
@@ -272,7 +281,7 @@ export async function executeTool(
   if (name === "list_dir") {
     const dirPath = typeof input.path === "string" ? input.path.trim() || "." : ".";
     try {
-      const resolved = resolveReadPathInWorkspace(cwd, dirPath);
+      const resolved = await resolveReadPathInWorkspace(cwd, dirPath);
       const entries = await readdir(resolved, { withFileTypes: true });
       const lines = entries
         .slice(0, MAX_LIST_DIR_ENTRIES)
@@ -312,14 +321,14 @@ export async function executeTool(
     const newStr = typeof input.new_string === "string" ? input.new_string : "";
     if (!oldStr) return "Error: old_string must not be empty";
     try {
+      const resolved = await resolveWritePathInWorkspace(cwd, filePath);
+      const content = await readFile(resolved, "utf-8");
+      if (!content.includes(oldStr)) return "Error: old_string not found in file";
       if (options?.checkpoint) {
         const relative = toWorkspaceRelative(options.checkpoint.workspaceRoot, filePath);
         await ensureCheckpointBackup(options.checkpoint, relative).catch(() => {});
       }
-      const resolved = await resolveWritePathInWorkspace(cwd, filePath);
-      const content = await readFile(resolved, "utf-8");
-      if (!content.includes(oldStr)) return "Error: old_string not found in file";
-      const updated = content.replace(oldStr, newStr);
+      const updated = content.replace(oldStr, () => newStr);
       if (options?.signal?.aborted) return "Command cancelled";
       await writeFileNoFollow(resolved, updated);
       return `File edited: ${filePath}`;
@@ -338,13 +347,13 @@ export async function executeTool(
     // `..` path would escape). Turn an escape into a tool-error like the fs tools.
     let resolvedSearchPath: string;
     try {
-      resolvedSearchPath = resolveReadPathInWorkspace(cwd, searchPath);
+      resolvedSearchPath = await resolveReadPathInWorkspace(cwd, searchPath);
     } catch (err) {
       return `Error: ${err instanceof Error ? err.message : "invalid path"}`;
     }
     // Use execFile with explicit args array to avoid shell injection.
     // grep is invoked directly (no shell), so $() / backticks are harmless.
-    const args = ["-rn"];
+    const args = ["-rn", "--exclude-dir=node_modules", "--exclude-dir=.git"];
     if (include) args.push(`--include=${include}`);
     args.push("--", pattern, resolvedSearchPath);
     return new Promise((resolve) => {
@@ -386,7 +395,7 @@ export async function executeTool(
     // (namePattern) is unaffected. Reject an absolute/`..` base before spawning.
     let resolvedDir: string;
     try {
-      resolvedDir = resolveReadPathInWorkspace(cwd, dirPattern);
+      resolvedDir = await resolveReadPathInWorkspace(cwd, dirPattern);
     } catch (err) {
       return `Error: ${err instanceof Error ? err.message : "invalid path"}`;
     }

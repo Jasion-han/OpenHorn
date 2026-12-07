@@ -33,7 +33,6 @@ const SAFE_BINARIES: ReadonlySet<string> = new Set([
   "env",
   "which",
   "type",
-  "command",
   "ls",
   "cat",
   "head",
@@ -55,6 +54,7 @@ const SAFE_BINARIES: ReadonlySet<string> = new Set([
 const COMPOUND_OR_REDIRECT_TOKENS = [
   "$(",
   "${",
+  "$",
   "`",
   ">",
   "<",
@@ -64,6 +64,12 @@ const COMPOUND_OR_REDIRECT_TOKENS = [
   "\n",
   "\r",
   "#",
+  '"',
+  "'",
+  "\\",
+  "*",
+  "?",
+  "[",
 ] as const;
 
 /**
@@ -80,7 +86,14 @@ const UNSAFE_ARG_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 function looksLikePath(arg: string): boolean {
-  return arg.startsWith("/") || arg.startsWith("~") || arg.includes("..");
+  if (arg.startsWith("/") || arg.startsWith("~") || arg.includes("..")) {
+    return true;
+  }
+  // Reject flags embedding absolute/home paths such as `--files0-from=/etc/passwd` or `-f~/secret`.
+  if (arg.includes("=/") || arg.includes("=~") || arg.includes(":/") || arg.includes("~")) {
+    return true;
+  }
+  return false;
 }
 
 function startsWithEnvAssignment(token: string): boolean {
