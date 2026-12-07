@@ -15,7 +15,7 @@ export const SANDBOX_CSP = [
   `script-src 'unsafe-inline' blob: ${SCRIPT_CDNS}`,
   `style-src 'unsafe-inline' ${SCRIPT_CDNS} https://fonts.googleapis.com`,
   "font-src https://fonts.gstatic.com data:",
-  "img-src data: blob: https:",
+  "img-src data: blob:",
   "media-src data: blob:",
   `connect-src ${SCRIPT_CDNS}`,
   "frame-src 'none'",
@@ -27,7 +27,7 @@ export const SANDBOX_CSP = [
 export const PREVIEW_CSP = [
   "default-src 'none'",
   "style-src 'unsafe-inline'",
-  "img-src data: blob: https:",
+  "img-src data: blob:",
   "font-src data:",
 ].join("; ");
 

@@ -1,8 +1,8 @@
 [package]
-name = "app"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+name = "openhorn-desktop"
+version = "1.0.0"
+description = "OpenHorn Desktop AI Agent Workspace"
+authors = ["OpenHorn"]
 license = ""
 repository = ""
 edition = "2021"
@@ -23,7 +23,7 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 # `unstable` unlocks the multiwebview API (Window::add_child) used by the
 # reply-reference preview panel's embedded browser (src/preview.rs).
-tauri = { version = "2.10.3", features = ["devtools", "unstable"] }
+tauri = { version = "2.10.3", features = ["unstable"] }
 tauri-plugin-log = "2"
 # For spawning the OpenHorn sidecar binary as a Tauri sidecar process
 # and for the workspace picker dialog.

@@ -343,15 +343,25 @@ export function DesktopChatArea() {
     sidecarRun.hasActiveRun() ||
     useChatStore.getState().streamingMessageId !== null;
   const prevSidecarBusyRef = useRef(false);
+  const lastBusyConversationIdRef = useRef<string | null>(null);
   useEffect(() => {
     const wasBusy = prevSidecarBusyRef.current;
     prevSidecarBusyRef.current = sidecarRun.isBusy;
+    if (sidecarRun.activeRun?.conversationId) {
+      lastBusyConversationIdRef.current = sidecarRun.activeRun.conversationId;
+    }
     if (wasBusy && !sidecarRun.isBusy) {
-      const conv = useChatStore.getState().currentConversation;
+      const targetConvId = lastBusyConversationIdRef.current;
+      lastBusyConversationIdRef.current = null;
+      const state = useChatStore.getState();
+      const conv = targetConvId
+        ? (state.conversations.find((c) => c.id === targetConvId) ??
+          (state.currentConversation?.id === targetConvId ? state.currentConversation : null))
+        : state.currentConversation;
       if (conv && isDefaultConversationTitle(conv.title)) {
-        const firstUserMsg = useChatStore
-          .getState()
-          .messages.find((m) => m.conversationId === conv.id && m.role === "user");
+        const firstUserMsg = state.messages.find(
+          (m) => m.conversationId === conv.id && m.role === "user",
+        );
         const seed = firstUserMsg?.content || "";
         if (seed) {
           void autoTitleConversation(conv.id, seed).catch(() => {});
@@ -361,7 +371,12 @@ export function DesktopChatArea() {
     }
     // Streaming cleanup belongs to the run hook's message owner; this effect
     // only refreshes conversation metadata after an Agent finishes.
-  }, [sidecarRun.isBusy, autoTitleConversation, loadConversations]);
+  }, [
+    sidecarRun.isBusy,
+    sidecarRun.activeRun?.conversationId,
+    autoTitleConversation,
+    loadConversations,
+  ]);
 
   const effectiveModel = getEffectiveModelForConversation(channels, currentConversation);
   const selectedProtocol = effectiveModel.ok
@@ -2671,8 +2686,20 @@ export function DesktopChatArea() {
         }}
       >
         <DesktopSidecarRuntimePanel
-          pendingApproval={sidecarRun.pendingApproval}
-          isBusy={sidecarRun.isBusy && !sidecarRun.pendingApproval && !isStreaming}
+          pendingApproval={
+            sidecarRun.pendingApproval &&
+            (!sidecarRun.activeRun ||
+              sidecarRun.activeRun.conversationId === currentConversation?.id)
+              ? sidecarRun.pendingApproval
+              : null
+          }
+          isBusy={
+            sidecarRun.isBusy &&
+            !sidecarRun.pendingApproval &&
+            !isStreaming &&
+            (!sidecarRun.activeRun ||
+              sidecarRun.activeRun.conversationId === currentConversation?.id)
+          }
           onApprove={(toolUseId) => void sidecarRun.respondToApproval(toolUseId, true)}
           onReject={(toolUseId) => void sidecarRun.respondToApproval(toolUseId, false)}
           onCancel={() => void sidecarRun.cancel()}

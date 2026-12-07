@@ -88,12 +88,47 @@ pub async fn save_attachment(
     .map_err(|e| e.to_string())?
 }
 
+fn is_sensitive_export_dir(dir: &Path) -> bool {
+    let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let mut denied: Vec<PathBuf> = vec![
+        PathBuf::from("/etc"),
+        PathBuf::from("/private/etc"),
+        PathBuf::from("/System"),
+        PathBuf::from("/usr"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/sbin"),
+    ];
+    if let Some(h) = home {
+        for sub in [
+            ".ssh",
+            ".aws",
+            ".gnupg",
+            ".kube",
+            ".docker",
+            "Library/Keychains",
+        ] {
+            denied.push(h.join(sub));
+        }
+    }
+    denied.iter().any(|root| {
+        let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        canonical == real_root || canonical.starts_with(&real_root)
+    })
+}
+
 #[tauri::command]
 pub async fn save_bytes_to_directory(
+    webview: tauri::Webview,
     directory: String,
     bytes: Vec<u8>,
     file_name: String,
 ) -> Result<String, String> {
+    if webview.label() != "main" {
+        return Err("Export is only allowed from the main window".to_string());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let name = safe_name(&file_name);
         if name.is_empty() {
@@ -103,6 +138,9 @@ pub async fn save_bytes_to_directory(
         let metadata = std::fs::metadata(&directory).map_err(|e| e.to_string())?;
         if !metadata.is_dir() {
             return Err("Export directory is not a directory".to_string());
+        }
+        if is_sensitive_export_dir(&directory) {
+            return Err("Export to a protected system or credential directory is not allowed".to_string());
         }
         let path = directory.join(name);
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;

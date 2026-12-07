@@ -234,8 +234,14 @@ export function useSidecarAgentRun(): SidecarAgentRunApi {
   const resumableSessionId = (protocol: string, conversationId: string): string | undefined => {
     // Preconnection can settle during another run's preparation. Read the live
     // provenance, so a protocol/conversation mismatch cannot resume its session.
+    // A preconnected ACP session with `conversationId === null` may be claimed
+    // by the first run, but once bound to a conversation it must never leak into
+    // a different conversation.
     const session = useAgentRunState.getState().sdkSession;
     if (!session || session.protocol !== protocol) return undefined;
+    if (session.conversationId !== null && session.conversationId !== conversationId) {
+      return undefined;
+    }
     if (protocol !== "acp" && session.conversationId !== conversationId) return undefined;
     return session.id;
   };

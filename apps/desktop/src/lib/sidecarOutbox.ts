@@ -188,8 +188,8 @@ export function createIndexedDbOutbox(databaseName = "openhorn-save-outbox-v1"):
             const records: OutboxRecord[] = [];
             for (const row of read.result as Stored[]) {
               if (!validOutboxRecord(row.record)) {
-                store.transaction.abort();
-                return;
+                console.warn("[sidecar-outbox] skipping malformed durable record:", row.key);
+                continue;
               }
               if (!sameSaveScope(row.record.scope, scope)) continue;
               records.push(row.record);

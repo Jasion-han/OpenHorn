@@ -432,7 +432,11 @@ export class SidecarClient {
     return this.features.documentInput === 1;
   }
   private socket: SidecarWebSocketLike | null = null;
-  private pending = new Map<string, PendingRequest>();
+  private pending = new Map<string, PendingRequest & { timer?: ReturnType<typeof setTimeout> }>();
+  private earlyRunEvents = new Map<
+    string,
+    { events: SidecarIncomingEvent[]; timer: ReturnType<typeof setTimeout> }
+  >();
   private runHandlers = new Map<
     string,
     {
@@ -606,6 +610,7 @@ export class SidecarClient {
       onSdkSessionId,
       onCheckpointReady,
     });
+    this.flushEarlyRunEvents(runId);
     return runId;
   }
 
@@ -644,6 +649,7 @@ export class SidecarClient {
       },
       onDone,
     });
+    this.flushEarlyRunEvents(runId);
     return runId;
   }
 
@@ -714,11 +720,16 @@ export class SidecarClient {
     return this.closePromise ?? Promise.resolve();
   }
 
-  private request(method: string, params?: unknown): Promise<unknown> {
+  private request(method: string, params?: unknown, timeoutMs?: number): Promise<unknown> {
     if (!this.socket) {
       return Promise.reject(new Error("sidecar socket not open"));
     }
     const requestId = generateRequestId();
+    const effectiveTimeoutMs =
+      timeoutMs ??
+      (method === "acp.preconnect" || method === "mcp.test" || method === "checkpoint.rollback"
+        ? 60_000
+        : 30_000);
     const payload: SidecarOutgoingRequest = {
       type: "request",
       requestId,
@@ -727,14 +738,42 @@ export class SidecarClient {
     };
 
     return new Promise<unknown>((resolve, reject) => {
-      this.pending.set(requestId, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.pending.delete(requestId)) {
+          reject(new Error(`sidecar request timed out: ${method}`));
+        }
+      }, effectiveTimeoutMs);
+      this.pending.set(requestId, { resolve, reject, timer });
       try {
         this.socket?.send(JSON.stringify(payload));
       } catch (error) {
+        clearTimeout(timer);
         this.pending.delete(requestId);
         reject(new Error(`failed to send request: ${describeError(error)}`));
       }
     });
+  }
+
+  private bufferEarlyRunEvent(runId: string, event: SidecarIncomingEvent) {
+    const existing = this.earlyRunEvents.get(runId);
+    if (existing) {
+      if (existing.events.length < 50) existing.events.push(event);
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.earlyRunEvents.delete(runId);
+    }, 5_000);
+    this.earlyRunEvents.set(runId, { events: [event], timer });
+  }
+
+  private flushEarlyRunEvents(runId: string) {
+    const buffered = this.earlyRunEvents.get(runId);
+    if (!buffered) return;
+    clearTimeout(buffered.timer);
+    this.earlyRunEvents.delete(runId);
+    for (const event of buffered.events) {
+      this.onServerEvent(event);
+    }
   }
 
   private onIncomingMessage(raw: string) {
@@ -748,6 +787,7 @@ export class SidecarClient {
     if (parsed.type === "response") {
       const pending = this.pending.get(parsed.requestId);
       if (!pending) return;
+      if (pending.timer) clearTimeout(pending.timer);
       this.pending.delete(parsed.requestId);
       if (parsed.ok) {
         pending.resolve(parsed.result);
@@ -768,7 +808,10 @@ export class SidecarClient {
       const runId = typeof event.data.runId === "string" ? event.data.runId : null;
       if (!runId) return;
       const handlers = this.runHandlers.get(runId);
-      if (!handlers) return;
+      if (!handlers) {
+        this.bufferEarlyRunEvent(runId, event);
+        return;
+      }
 
       const projected = projectSidecarAgentEvent(runId, event.data.event);
       if (projected === null) return;
@@ -796,7 +839,10 @@ export class SidecarClient {
       const runId = typeof event.data.runId === "string" ? event.data.runId : null;
       if (!runId) return;
       const handlers = this.runHandlers.get(runId);
-      if (!handlers) return;
+      if (!handlers) {
+        this.bufferEarlyRunEvent(runId, event);
+        return;
+      }
       const request: SidecarApprovalRequest = {
         runId,
         toolUseId: typeof event.data.toolUseId === "string" ? event.data.toolUseId : "",
@@ -818,7 +864,11 @@ export class SidecarClient {
       const runId = typeof event.data.runId === "string" ? event.data.runId : null;
       if (!runId) return;
       const handlers = this.runHandlers.get(runId);
-      if (!handlers?.onSdkSessionId) return;
+      if (!handlers) {
+        this.bufferEarlyRunEvent(runId, event);
+        return;
+      }
+      if (!handlers.onSdkSessionId) return;
       const sessionId =
         typeof event.data.sdkSessionId === "string" ? event.data.sdkSessionId : null;
       if (sessionId) handlers.onSdkSessionId(sessionId);
@@ -829,7 +879,12 @@ export class SidecarClient {
       if (!isRecord(event.data)) return;
       const runId = typeof event.data.runId === "string" ? event.data.runId : null;
       if (!runId) return;
-      this.runHandlers.get(runId)?.onCheckpointReady?.(runId);
+      const handlers = this.runHandlers.get(runId);
+      if (!handlers) {
+        this.bufferEarlyRunEvent(runId, event);
+        return;
+      }
+      handlers.onCheckpointReady?.(runId);
       return;
     }
 
@@ -852,9 +907,14 @@ export class SidecarClient {
     }
     this.runHandlers.clear();
     for (const pending of this.pending.values()) {
+      if (pending.timer) clearTimeout(pending.timer);
       pending.reject(new Error("sidecar connection closed"));
     }
     this.pending.clear();
+    for (const buffered of this.earlyRunEvents.values()) {
+      clearTimeout(buffered.timer);
+    }
+    this.earlyRunEvents.clear();
     if (this.closeResolve) {
       this.closeResolve();
       this.closeResolve = null;
