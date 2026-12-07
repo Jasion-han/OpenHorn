@@ -1,3 +1,4 @@
+import { anthropicAuthHeaders } from "adapters";
 import { agentSessions, agentTasks, channelModels, channels, conversations } from "db";
 import { and, eq, inArray } from "drizzle-orm";
 import { isValidContextWindow, normalizeModelContextMetadata } from "shared/context-policy";
@@ -785,9 +786,11 @@ async function fetchProviderModels(protocol: ChannelProtocol, baseUrl: string, a
         : `${normalizeOpenAICompatibleApiBaseUrl(baseUrl)}/models`;
   const headers: Record<string, string> =
     protocol === "anthropic"
-      ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
+      ? anthropicAuthHeaders(apiKey)
       : protocol === "google"
-        ? { "x-goog-api-key": apiKey }
+        ? apiKey.startsWith("ya29.")
+          ? { Authorization: `Bearer ${apiKey}` }
+          : { "x-goog-api-key": apiKey }
         : { Authorization: `Bearer ${apiKey}` };
   return fetchModelDirectory({ protocol, url, headers });
 }
@@ -797,6 +800,7 @@ async function testOpenAICompatibleChannel(baseUrl: string, apiKey: string) {
     headers: {
       Authorization: `Bearer ${apiKey}`,
     },
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
@@ -821,6 +825,7 @@ async function probeOpenAICompatibleModel(baseUrl: string, apiKey: string, model
       model: modelId,
       messages: [{ role: "user", content: "hi" }],
     }),
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
@@ -835,7 +840,16 @@ async function probeOpenAICompatibleModel(baseUrl: string, apiKey: string, model
 }
 
 async function testGoogleChannel(baseUrl: string, apiKey: string) {
-  const response = await fetch(`${normalizeBaseUrl(baseUrl)}/v1beta/models?key=${apiKey}`);
+  const headers: Record<string, string> = apiKey.startsWith("ya29.")
+    ? { Authorization: `Bearer ${apiKey}` }
+    : { "x-goog-api-key": apiKey };
+  const response = await fetch(
+    `${normalizeBaseUrl(baseUrl).replace(/\/v1beta$/, "")}/v1beta/models`,
+    {
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    },
+  );
 
   if (!response.ok) {
     const text = await response.text().catch(() => "");
@@ -1431,39 +1445,22 @@ export async function testChannel(userId: string, channelId: string): Promise<Ch
       // machine and only the desktop sidecar can launch it.
       return { success: true };
     }
-    const apiKey = decrypt(row.apiKey);
+    let apiKey = decrypt(row.apiKey);
     const baseUrl = row.baseUrl || getDefaultBaseUrl(protocol);
 
     if (apiKey.startsWith("__cli_oauth__:")) {
-      const { runClaudeAgentSdk } = await import("./agentSdk");
-      const modelId = resolveModelIdFromChannelItem(channel, null);
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 15000);
-        for await (const event of runClaudeAgentSdk({
-          apiKey: "",
-          model: modelId || "claude-sonnet-4-6",
-          prompt: "Say 'ok' and nothing else.",
-          maxTurns: 1,
-          abortController: controller,
-        })) {
-          if (event.type === "text" || event.type === "done") {
-            clearTimeout(timeout);
-            return { success: true };
-          }
-          if (event.type === "error") {
-            clearTimeout(timeout);
-            return { success: false, error: event.content || "SDK 连接失败" };
-          }
-        }
-        clearTimeout(timeout);
-        return { success: true };
-      } catch (err) {
+      const sourceId = apiKey.slice("__cli_oauth__:".length);
+      const { getCredential } = await import("./credentialDetectionService");
+      const resolvedCredential = await getCredential(sourceId);
+      if (!("apiKey" in resolvedCredential) || !resolvedCredential.apiKey) {
         return {
           success: false,
-          error: err instanceof Error ? err.message : "CLI OAuth 连接测试失败",
+          error:
+            ("error" in resolvedCredential && resolvedCredential.error) ||
+            `本地 CLI 凭证不可用或已过期（${sourceId}），请先重新登录对应 CLI。`,
         };
       }
+      apiKey = resolvedCredential.apiKey;
     }
 
     if (!baseUrl) {

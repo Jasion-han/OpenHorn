@@ -1,3 +1,9 @@
+import {
+  anthropicAuthHeaders,
+  buildAnthropicSystem,
+  isAnthropicOAuthToken,
+  normalizeAnthropicModelId,
+} from "adapters";
 import { summarizeProviderError } from "./providerErrorSummary";
 
 export type AnthropicProbeResult =
@@ -52,17 +58,21 @@ export async function probeAnthropicModel(
 ): Promise<AnthropicProbeResult> {
   const timeoutMs = options?.timeoutMs ?? 10_000;
 
+  const isOAuth = isAnthropicOAuthToken(apiKey);
+  const resolvedModel = normalizeAnthropicModelId(modelId, isOAuth);
+  const system = isOAuth ? buildAnthropicSystem(null, []) : undefined;
+
   try {
     const response = await fetch(`${normalizeAnthropicApiBaseUrl(baseUrl)}/messages`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
+        ...anthropicAuthHeaders(apiKey),
       },
       body: JSON.stringify({
-        model: modelId,
+        model: resolvedModel,
         max_tokens: 1,
+        ...(system ? { system } : {}),
         messages: [{ role: "user", content: "hi" }],
       }),
       signal: AbortSignal.timeout(timeoutMs),

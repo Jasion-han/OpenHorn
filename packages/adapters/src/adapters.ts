@@ -1095,21 +1095,26 @@ export class OpenAIAdapter implements ProviderAdapter {
           content: message.content,
         };
       }),
-      tools: options.tools.map((tool) => ({
-        type: "function",
-        function: {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.inputSchema,
-        },
-      })),
-      tool_choice:
-        options.toolChoice && options.toolChoice !== "auto"
-          ? {
+      ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
+      ...(options.tools.length > 0
+        ? {
+            tools: options.tools.map((tool) => ({
               type: "function",
-              function: { name: options.toolChoice.name },
-            }
-          : "auto",
+              function: {
+                name: tool.name,
+                description: tool.description,
+                parameters: tool.inputSchema,
+              },
+            })),
+            tool_choice:
+              options.toolChoice && options.toolChoice !== "auto"
+                ? {
+                    type: "function",
+                    function: { name: options.toolChoice.name },
+                  }
+                : "auto",
+          }
+        : {}),
       stream: true,
     });
 
@@ -1171,8 +1176,17 @@ export class OpenAIAdapter implements ProviderAdapter {
     let nextSyntheticToolCallKey = 0;
 
     const emitParsedPayload = function* (payload: string): Generator<ToolCallingStreamEvent> {
-      const parsed = JSON.parse(payload) as unknown;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return;
+      }
       if (!isRecord(parsed)) return;
+      const streamError = extractStreamErrorMessage(parsed);
+      if (streamError) {
+        throw new Error(formatProviderApiError(response.status, streamError));
+      }
       const choice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
       if (!isRecord(choice)) return;
 
@@ -1897,16 +1911,23 @@ export class GoogleAdapter implements ToolCallingAdapter {
   constructor(apiKey: string, baseUrl?: string) {
     this.apiKey = apiKey;
     const raw = baseUrl || "https://generativelanguage.googleapis.com";
-    this.baseUrl = raw.replace(/\/+$/, "");
+    this.baseUrl = raw.replace(/\/+$/, "").replace(/\/v1beta$/, "");
   }
 
   private modelUrl(model: string, method: string) {
-    return `${this.baseUrl}/v1beta/models/${model}:${method}`;
+    const normalizedModel = model.replace(/^models\//, "");
+    return `${this.baseUrl}/v1beta/models/${encodeURIComponent(normalizedModel)}:${method}`;
   }
 
-  // Send the API key via the `x-goog-api-key` header instead of the URL query
-  // string so it doesn't leak into proxy / access logs.
+  // Send OAuth access tokens via Bearer and API keys via `x-goog-api-key`
+  // header instead of the URL query string so credentials never leak to logs.
   private authHeaders(): Record<string, string> {
+    if (this.apiKey.startsWith("ya29.")) {
+      return {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+      };
+    }
     return { "Content-Type": "application/json", "x-goog-api-key": this.apiKey };
   }
 
@@ -1951,7 +1972,7 @@ export class GoogleAdapter implements ToolCallingAdapter {
     const content =
       isRecord(first) && isRecord(first.content) && Array.isArray(first.content.parts)
         ? (first.content.parts as Array<Record<string, unknown>>)
-            .filter((p) => typeof p.text === "string")
+            .filter((p) => typeof p.text === "string" && p.thought !== true)
             .map((p) => p.text as string)
             .join("")
         : "";
@@ -2073,7 +2094,7 @@ export class GoogleAdapter implements ToolCallingAdapter {
         const first = candidates[0];
         if (isRecord(first) && isRecord(first.content) && Array.isArray(first.content.parts)) {
           for (const part of first.content.parts as Array<Record<string, unknown>>) {
-            if (typeof part.text === "string" && part.text.length > 0) {
+            if (typeof part.text === "string" && part.text.length > 0 && part.thought !== true) {
               sawText = true;
               yield part.text;
             }
@@ -2187,7 +2208,7 @@ export class GoogleAdapter implements ToolCallingAdapter {
         : [];
 
     const text = parts
-      .filter((p) => typeof p.text === "string")
+      .filter((p) => typeof p.text === "string" && p.thought !== true)
       .map((p) => p.text as string)
       .join("");
 
