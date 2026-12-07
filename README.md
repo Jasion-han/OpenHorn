@@ -191,7 +191,12 @@ Before deploying or sharing:
 
 ## Status
 
-OpenHorn is under active iteration. Interfaces and routing behavior are still evolving.
+OpenHorn **v1.0 (macOS Apple Silicon Milestone)** is feature-complete for personal local desktop + local/self-hosted server workflows:
+- **Primary supported target**: macOS (Apple Silicon) Tauri desktop client paired with the local Bun server (`127.0.0.1:3002`) and bundled `openhorn-sidecar`.
+- **Known v1.0 boundaries**:
+  - `apps/server` runs separately from the Tauri bundle (local `pnpm dev:server` or `docker compose up --build`).
+  - Full MCP tool execution is supported in the Direct tool-calling runtime (Anthropic's self-managed loop does not yet wire MCP servers; ACP forwards `stdio` MCP servers).
+  - Windows / Linux desktop packaging and cross-platform external editor detection are not included in v1.0.
 
 ### Optional Jev decision assistance
 

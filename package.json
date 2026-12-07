@@ -10,7 +10,8 @@
     "lint": "biome lint .",
     "check": "biome check .",
     "format": "biome format --write .",
-    "typecheck": "turbo typecheck"
+    "typecheck": "turbo typecheck",
+    "test": "pnpm --filter shared exec bun test && pnpm --filter adapters exec bun test && pnpm --filter sidecar exec bun test && pnpm --filter server exec bun test && pnpm --filter desktop exec bun test"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.0.0",
