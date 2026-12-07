@@ -15,6 +15,7 @@ import {
   importOpenHornBackup,
   prepareImportFile,
 } from "../services/importService";
+import { requireLoopback } from "../utils/loopback";
 import { requireUser, type UserEnv } from "../utils/requestUser";
 
 const router = new Hono<UserEnv>();
@@ -142,14 +143,14 @@ router.post("/export/dti", async (c) => {
   return c.json(data);
 });
 
-router.post("/import/detect", async (c) => {
+router.post("/import/detect", requireLoopback, async (c) => {
   const body = importRequest(await c.req.json().catch(() => null));
   if (!body) return c.json(importError("import_invalid_request", "filePath is required"), 400);
   const detected = await detectImportFile(body.filePath);
   return "errorCode" in detected ? c.json(detected, 400) : c.json({ format: detected.format });
 });
 
-router.post("/import", async (c) => {
+router.post("/import", requireLoopback, async (c) => {
   const user = c.get("user");
   const body = importRequest(await c.req.json().catch(() => null));
   if (!body) return c.json(importError("import_invalid_request", "filePath is required"), 400);

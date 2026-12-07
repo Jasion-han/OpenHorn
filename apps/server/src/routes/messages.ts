@@ -17,6 +17,7 @@ import {
   streamMessage,
   syncSidecarMessages,
 } from "../services/messageService";
+import { requireLoopback } from "../utils/loopback";
 import { requireUser, type UserEnv } from "../utils/requestUser";
 
 /**
@@ -232,7 +233,7 @@ messages.post("/chat/prepare/cancel", async (c) => {
   }
 });
 
-messages.post("/chat/prepare", async (c) => {
+messages.post("/chat/prepare", requireLoopback, async (c) => {
   const user = c.get("user");
   try {
     const body = await c.req.json();

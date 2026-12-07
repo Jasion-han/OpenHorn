@@ -4,8 +4,38 @@ import type { FrozenRecipeSnapshot, ScheduledTaskFrequency } from "shared/types"
 import { db } from "../db";
 import { generateId } from "../utils";
 
+const VALID_FREQUENCIES = new Set<ScheduledTaskFrequency>([
+  "daily",
+  "weekly_sun",
+  "weekly_mon",
+  "weekly_tue",
+  "weekly_wed",
+  "weekly_thu",
+  "weekly_fri",
+  "weekly_sat",
+]);
+
+export function isValidScheduledTaskFrequency(value: unknown): value is ScheduledTaskFrequency {
+  return typeof value === "string" && VALID_FREQUENCIES.has(value as ScheduledTaskFrequency);
+}
+
+export function isValidScheduledTaskTime(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = /^(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return false;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59;
+}
+
 export function computeNextRunAt(frequency: ScheduledTaskFrequency, time: string): Date {
-  const [hours, minutes] = time.split(":").map(Number);
+  if (!isValidScheduledTaskFrequency(frequency)) {
+    throw new Error(`Invalid scheduled task frequency: ${String(frequency)}`);
+  }
+  if (!isValidScheduledTaskTime(time)) {
+    throw new Error(`Invalid scheduled task time: ${String(time)}`);
+  }
+  const [hours, minutes] = time.trim().split(":").map(Number);
   const now = new Date();
   const candidate = new Date(
     now.getFullYear(),
@@ -34,8 +64,6 @@ export function computeNextRunAt(frequency: ScheduledTaskFrequency, time: string
     weekly_sat: 6,
   };
   const targetDay = dayMap[frequency];
-  if (targetDay === undefined) return candidate;
-
   const currentDay = candidate.getDay();
   let daysAhead = targetDay - currentDay;
   if (daysAhead < 0) daysAhead += 7;

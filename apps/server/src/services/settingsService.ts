@@ -129,6 +129,7 @@ export async function setSettingValue(userId: string, key: string, value: string
     normalizedKey === DEEPSEEK_ACTIVE_SEARCH_CONNECTION ||
     normalizedKey === TAVILY_ACTIVE_SEARCH_CONFIG ||
     normalizedKey === TAVILY_SEARCH_RUNTIME_KEY ||
+    normalizedKey === "decision.jev.usage" ||
     normalizedKey.startsWith(SEARCH_VERIFICATION_PREFIX)
   )
     throw new Error("read_only_setting");
@@ -188,6 +189,7 @@ export async function deleteSettingValue(userId: string, key: string) {
     normalizedKey === DEEPSEEK_ACTIVE_SEARCH_CONNECTION ||
     normalizedKey === TAVILY_ACTIVE_SEARCH_CONFIG ||
     normalizedKey === TAVILY_SEARCH_RUNTIME_KEY ||
+    normalizedKey === "decision.jev.usage" ||
     normalizedKey.startsWith(SEARCH_VERIFICATION_PREFIX)
   )
     throw new Error("read_only_setting");

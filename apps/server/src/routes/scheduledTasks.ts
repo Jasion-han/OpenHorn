@@ -9,6 +9,8 @@ import {
   finishTaskRun,
   heartbeatTaskRun,
   isTaskRunOwnerToken,
+  isValidScheduledTaskFrequency,
+  isValidScheduledTaskTime,
   listPendingTaskRuns,
   listScheduledTasks,
   listTaskRuns,
@@ -45,30 +47,50 @@ router.post("/", async (c) => {
   if (!body.title?.trim() || !body.prompt?.trim() || !body.frequency || !body.time) {
     return c.json({ error: "title, prompt, frequency, and time are required" }, 400);
   }
+  if (!isValidScheduledTaskFrequency(body.frequency)) {
+    return c.json({ error: "Invalid frequency" }, 400);
+  }
+  if (!isValidScheduledTaskTime(body.time)) {
+    return c.json({ error: "Invalid time format (expected HH:MM)" }, 400);
+  }
 
-  const task = await createScheduledTask(user.id, {
-    title: body.title.trim(),
-    prompt: body.prompt.trim(),
-    frequency: body.frequency as Parameters<typeof createScheduledTask>[1]["frequency"],
-    time: body.time,
-    notifyOnComplete: body.notifyOnComplete,
-    channelId: body.channelId,
-    modelId: body.modelId,
-    projectId: body.projectId,
-  });
-  rescheduleScheduler();
-  return c.json({ task }, 201);
+  try {
+    const task = await createScheduledTask(user.id, {
+      title: body.title.trim(),
+      prompt: body.prompt.trim(),
+      frequency: body.frequency,
+      time: body.time.trim(),
+      notifyOnComplete: body.notifyOnComplete,
+      channelId: body.channelId,
+      modelId: body.modelId,
+      projectId: body.projectId,
+    });
+    rescheduleScheduler();
+    return c.json({ task }, 201);
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : "Failed to create task" }, 400);
+  }
 });
 
 router.put("/:id", async (c) => {
   const user = c.get("user");
   const id = c.req.param("id");
   const body = await c.req.json();
+  if (body.frequency !== undefined && !isValidScheduledTaskFrequency(body.frequency)) {
+    return c.json({ error: "Invalid frequency" }, 400);
+  }
+  if (body.time !== undefined && !isValidScheduledTaskTime(body.time)) {
+    return c.json({ error: "Invalid time format (expected HH:MM)" }, 400);
+  }
 
-  const task = await updateScheduledTask(user.id, id, body);
-  if (!task) return c.json({ error: "not found" }, 404);
-  rescheduleScheduler();
-  return c.json({ task });
+  try {
+    const task = await updateScheduledTask(user.id, id, body);
+    if (!task) return c.json({ error: "not found" }, 404);
+    rescheduleScheduler();
+    return c.json({ task });
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : "Failed to update task" }, 400);
+  }
 });
 
 router.delete("/:id", async (c) => {

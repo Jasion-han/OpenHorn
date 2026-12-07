@@ -318,8 +318,24 @@ export async function probeClaudeAgentSdkCompatibility(params: {
         baseUrl: params.baseUrl,
         prompt: AGENT_SDK_PROBE_PROMPT,
         abortController,
-        permissionMode: "bypassPermissions",
-        allowDangerouslySkipPermissions: true,
+        permissionMode: "default",
+        allowDangerouslySkipPermissions: false,
+        canUseTool: async (toolName, toolInput) => {
+          const command =
+            toolName === "Bash" &&
+            toolInput &&
+            typeof toolInput === "object" &&
+            typeof (toolInput as Record<string, unknown>).command === "string"
+              ? ((toolInput as Record<string, unknown>).command as string).trim()
+              : "";
+          if (/^(printf|echo)\s+['"]?AGENT_TOOL_OK['"]?$/.test(command)) {
+            return { behavior: "allow" as const, updatedInput: toolInput };
+          }
+          return {
+            behavior: "deny" as const,
+            message: "Compatibility probe only permits the read-only marker echo command.",
+          };
+        },
         maxTurns: 1,
         heartbeatMs: 1_000,
       }),

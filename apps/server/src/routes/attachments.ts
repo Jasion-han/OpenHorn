@@ -172,9 +172,19 @@ attachments.get("/:id", async (c) => {
     return c.json({ error: "Not found" }, 404);
   }
 
+  const SAFE_INLINE_MIME_TYPES = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain",
+  ]);
   const download = c.req.query("download") === "1";
-  const mode = download ? "attachment" : "inline";
   const fileType = record.fileType || "application/octet-stream";
+  const normalizedMime = fileType.split(";")[0]?.trim().toLowerCase() ?? "";
+  const canInline = !download && SAFE_INLINE_MIME_TYPES.has(normalizedMime);
+  const mode = canInline ? "inline" : "attachment";
 
   try {
     const buffer = await readFile(record.filePath);
@@ -184,6 +194,7 @@ attachments.get("/:id", async (c) => {
         "Content-Disposition": contentDisposition(mode, record.fileName),
         "Cache-Control": "private, max-age=60",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
       },
     });
   } catch {

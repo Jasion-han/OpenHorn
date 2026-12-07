@@ -5,7 +5,7 @@ import { client } from "../db";
 
 type Writer = Pick<
   LibSQLTransaction<Record<string, never>, Record<string, never>>,
-  "insert" | "select" | "update"
+  "insert" | "select" | "update" | "run"
 >;
 
 function isBusy(error: unknown): boolean {

@@ -529,7 +529,7 @@ const SCHEMA_DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS messages_conversation_created_idx ON messages(conversation_id, created_at);`,
   `CREATE INDEX IF NOT EXISTS attachments_message_idx ON attachments(message_id);`,
   `CREATE INDEX IF NOT EXISTS attachments_conversation_idx ON attachments(conversation_id);`,
-  `CREATE INDEX IF NOT EXISTS attachments_session_idx ON attachments(session_id);`,
+  // attachments_session_idx is created in ensureAttachmentsSessionIdColumn() after the column exists.
   `CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations(user_id);`,
   `CREATE INDEX IF NOT EXISTS conversations_user_updated_idx ON conversations(user_id, updated_at);`,
   `CREATE INDEX IF NOT EXISTS conversations_channel_idx ON conversations(channel_id);`,
@@ -538,7 +538,7 @@ const SCHEMA_DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS channels_user_idx ON channels(user_id);`,
   `CREATE INDEX IF NOT EXISTS channel_models_channel_idx ON channel_models(channel_id);`,
   `CREATE INDEX IF NOT EXISTS agent_sessions_user_idx ON agent_sessions(user_id);`,
-  `CREATE INDEX IF NOT EXISTS agent_sessions_conversation_idx ON agent_sessions(conversation_id);`,
+  // agent_sessions_conversation_idx is created in ensureAgentSessionConversationIdColumn() after the column exists.
   `CREATE INDEX IF NOT EXISTS agent_sessions_channel_idx ON agent_sessions(channel_id);`,
   `CREATE INDEX IF NOT EXISTS agent_tasks_user_idx ON agent_tasks(user_id);`,
   `CREATE INDEX IF NOT EXISTS agent_tasks_conversation_idx ON agent_tasks(conversation_id);`,
@@ -553,7 +553,7 @@ const SCHEMA_DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS agent_artifacts_task_idx ON agent_artifacts(task_id);`,
   `CREATE INDEX IF NOT EXISTS agent_artifacts_run_idx ON agent_artifacts(run_id);`,
   `CREATE INDEX IF NOT EXISTS agent_events_session_idx ON agent_events(session_id);`,
-  `CREATE INDEX IF NOT EXISTS mcp_servers_user_idx ON mcp_servers(user_id);`,
+  // mcp_servers_user_idx is created in ensureMcpServerUserIdColumn() after the column exists.
   `CREATE INDEX IF NOT EXISTS scheduled_tasks_user_idx ON scheduled_tasks(user_id);`,
   `CREATE INDEX IF NOT EXISTS scheduled_tasks_next_run_idx ON scheduled_tasks(next_run_at);`,
   `CREATE INDEX IF NOT EXISTS scheduled_task_runs_task_idx ON scheduled_task_runs(task_id);`,
@@ -1156,13 +1156,13 @@ async function ensureMcpServerUserIdColumn(): Promise<void> {
     const userId =
       userRows.length === 1 && typeof userRows[0]?.id === "string" ? userRows[0].id : null;
     if (userId) {
-      await client.execute(`
-        UPDATE mcp_servers
-        SET user_id = '${userId}'
-        WHERE user_id IS NULL;
-      `);
+      await client.execute({
+        sql: `UPDATE mcp_servers SET user_id = ? WHERE user_id IS NULL;`,
+        args: [userId],
+      });
     }
   }
+  await client.execute(`CREATE INDEX IF NOT EXISTS mcp_servers_user_idx ON mcp_servers(user_id);`);
 }
 
 async function ensureAgentSessionModelIdColumn(): Promise<void> {
@@ -1181,6 +1181,9 @@ async function ensureAgentSessionConversationIdColumn(): Promise<void> {
   if (!hasColumn) {
     await client.execute(`ALTER TABLE agent_sessions ADD COLUMN conversation_id TEXT;`);
   }
+  await client.execute(
+    `CREATE INDEX IF NOT EXISTS agent_sessions_conversation_idx ON agent_sessions(conversation_id);`,
+  );
 }
 
 async function ensureAttachmentsSessionIdColumn(): Promise<void> {
@@ -1190,6 +1193,9 @@ async function ensureAttachmentsSessionIdColumn(): Promise<void> {
   if (!hasColumn) {
     await client.execute(`ALTER TABLE attachments ADD COLUMN session_id TEXT;`);
   }
+  await client.execute(
+    `CREATE INDEX IF NOT EXISTS attachments_session_idx ON attachments(session_id);`,
+  );
 }
 
 async function ensureAgentEventsTable(): Promise<void> {
@@ -1437,7 +1443,12 @@ async function ensureDefaultLocalUser(): Promise<void> {
   if (count === 0) {
     const id = crypto.randomUUID();
     const now = Math.floor(Date.now() / 1000);
-    const osUsername = userInfo().username || "User";
+    let osUsername = "User";
+    try {
+      osUsername = userInfo().username || "User";
+    } catch {
+      osUsername = "User";
+    }
     await client.execute({
       sql: `INSERT INTO users (id, email, username, token_version, email_verified, created_at, updated_at)
             VALUES (?, ?, ?, 0, 1, ?, ?)`,
@@ -1802,6 +1813,14 @@ function defaultBackupTarget(): MigrationBackupTarget | null {
 
 export async function bootstrapDatabase(options: BootstrapOptions = {}): Promise<void> {
   await client.execute("PRAGMA foreign_keys=ON;");
+  await client.execute("PRAGMA busy_timeout=5000;");
+  if (
+    databaseUrl !== ":memory:" &&
+    !databaseUrl.startsWith("libsql:") &&
+    !databaseUrl.startsWith("http")
+  ) {
+    await client.execute("PRAGMA journal_mode=WAL;").catch(() => {});
+  }
 
   const existing = await client.execute(
     `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';`,

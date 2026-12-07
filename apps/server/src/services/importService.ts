@@ -33,7 +33,7 @@ import {
   taskRecipes,
   taskRecipeVersions,
 } from "db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { assistantMessageContent } from "shared/message-text";
 import { validateRecipeSpec } from "shared/recipes";
 import { validateReviewData } from "shared/reviews";
@@ -64,6 +64,24 @@ import {
 } from "./importTurnBuilder";
 import { prepareLibraryBackup, restorePreparedLibraryBackup } from "./libraryBackup";
 import { libraryTransaction } from "./libraryService";
+
+async function indexImportedMessageFts(
+  tx: { run: (query: ReturnType<typeof sql>) => Promise<unknown> },
+  messageId: string,
+  conversationId: string,
+  content: string,
+): Promise<void> {
+  const truncated = content.substring(0, 5000);
+  if (!truncated.trim()) return;
+  try {
+    await tx.run(sql`DELETE FROM messages_fts WHERE message_id = ${messageId}`);
+    await tx.run(
+      sql`INSERT INTO messages_fts(message_id, conversation_id, content) VALUES (${messageId}, ${conversationId}, ${truncated})`,
+    );
+  } catch {
+    // Minimal test databases may not initialize the optional FTS5 table.
+  }
+}
 
 const FILE_IMPORT_SOURCE = "file";
 export const MAX_IMPORT_JSON_BYTES = BACKUP_ARCHIVE_LIMITS.totalBytes;
@@ -943,7 +961,9 @@ async function applyOpenHornBackup(
       for (const original of originals) {
         if (!insertable(messageIds, original.id))
           throw new Error("Backup message identity unavailable");
-        await tx.insert(messages).values(messageValues(original, id));
+        const values = messageValues(original, id);
+        await tx.insert(messages).values(values);
+        await indexImportedMessageFts(tx, values.id, id, values.content);
       }
       await tx.insert(backupRestoreConversations).values({
         id: stableId("backup-conversation", `${archiveHash}:${row.id}`),
@@ -1316,17 +1336,19 @@ export async function importDeepSeek(
                   status: message.finishReason === "stopped" ? "stopped" : "error",
                 })
               : agentRun;
+          const normalizedContent = assistantMessageContent(message.content, storedRun);
           await tx.insert(messages).values({
             id: messageId,
             conversationId: id,
             role: message.role,
-            content: assistantMessageContent(message.content, storedRun),
+            content: normalizedContent,
             model: null,
             mode: storedRun ? "agent" : "chat",
             agentRun: storedRun,
             finishReason: message.finishReason,
             createdAt: message.createdAt,
           });
+          await indexImportedMessageFts(tx, messageId, id, normalizedContent);
           const attachmentIds: string[] = [];
           for (const attachment of message.attachments) {
             if (!attachment.data || !attachment.mime) continue;
@@ -1741,15 +1763,18 @@ export async function importChatGPT(
       });
       for (const msg of linearMessages) {
         const agentRun = buildImportedAgentRun(msg.steps ?? [], msg.content);
+        const msgId = crypto.randomUUID();
+        const normalizedContent = assistantMessageContent(msg.content, agentRun);
         await tx.insert(messages).values({
-          id: crypto.randomUUID(),
+          id: msgId,
           conversationId: convId,
           role: msg.role,
-          content: assistantMessageContent(msg.content, agentRun),
+          content: normalizedContent,
           model: msg.model,
           ...(agentRun ? { mode: "agent", agentRun } : {}),
           createdAt: msg.createdAt,
         });
+        await indexImportedMessageFts(tx, msgId, convId, normalizedContent);
       }
     });
     result.conversations.imported++;
@@ -1911,15 +1936,18 @@ export async function importClaude(
         if (!folded) return;
         if (!folded.content.trim() && folded.steps.length === 0) return;
         const agentRun = buildImportedAgentRun(folded.steps, folded.content);
+        const msgId = crypto.randomUUID();
+        const normalizedContent = assistantMessageContent(folded.content, agentRun);
         await tx.insert(messages).values({
-          id: crypto.randomUUID(),
+          id: msgId,
           conversationId: convId,
           role: "assistant",
-          content: assistantMessageContent(folded.content, agentRun),
+          content: normalizedContent,
           model: folded.model ?? conv.model ?? null,
           ...(agentRun ? { mode: "agent", agentRun } : {}),
           createdAt: new Date(folded.createdAt),
         });
+        await indexImportedMessageFts(tx, msgId, convId, normalizedContent);
         count++;
       };
       let lastTs = now.getTime();
@@ -1935,14 +1963,16 @@ export async function importClaude(
         const content = claudeExportHumanText(msg);
         if (!content.trim()) continue;
         await insertTurn(ts);
+        const msgId = crypto.randomUUID();
         await tx.insert(messages).values({
-          id: crypto.randomUUID(),
+          id: msgId,
           conversationId: convId,
           role: "user",
           content,
           model: conv.model ?? null,
           createdAt: new Date(ts),
         });
+        await indexImportedMessageFts(tx, msgId, convId, content);
         count++;
       }
       await insertTurn(lastTs);

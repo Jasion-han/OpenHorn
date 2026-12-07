@@ -18,6 +18,7 @@ import {
   updateChannelModels,
 } from "../services/channelService";
 import { classifyProviderError } from "../services/providerErrorSummary";
+import { requireLoopback } from "../utils/loopback";
 import { requireUser, type UserEnv } from "../utils/requestUser";
 import { isRecord } from "../utils/typeGuards";
 
@@ -60,7 +61,7 @@ channels.get("/:id", async (c) => {
  *   - we log the fetch for audit
  *   - the response is never cached anywhere on the server side
  */
-channels.get("/:id/credentials", async (c) => {
+channels.get("/:id/credentials", requireLoopback, async (c) => {
   const user = c.get("user");
   const channelId = c.req.param("id");
 
@@ -89,6 +90,7 @@ channels.get("/:id/credentials", async (c) => {
     const contextMetadata = dynamicAcpModel
       ? await getCatalogContextMetadata(dynamicAcpModel, channel.provider)
       : (resolved?.contextMetadata ?? null);
+    c.header("Cache-Control", "no-store");
     return c.json({
       credentials: {
         apiKey,

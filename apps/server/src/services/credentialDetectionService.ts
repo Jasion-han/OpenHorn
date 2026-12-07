@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -127,9 +127,13 @@ function detectClaudeCode(): CredentialSource | null {
 
     // Check existence without reading the value (-w) to avoid triggering
     // the macOS permission dialog during detection.
-    execSync(
-      `security find-generic-password -a "${user}" -s "Claude Code-credentials" 2>/dev/null`,
-      { stdio: "pipe", timeout: 5000 },
+    execFileSync(
+      "security",
+      ["find-generic-password", "-a", user, "-s", "Claude Code-credentials"],
+      {
+        stdio: "pipe",
+        timeout: 5000,
+      },
     );
     return makeSource("cli-claude-code", "anthropic", "cli_oauth", "Claude Code", "available");
   } catch {
@@ -142,8 +146,9 @@ function getClaudeCodeCredential(): string | null {
   try {
     const user = process.env.USER || "";
     if (!user) return null;
-    const raw = execSync(
-      `security find-generic-password -a "${user}" -w -s "Claude Code-credentials"`,
+    const raw = execFileSync(
+      "security",
+      ["find-generic-password", "-a", user, "-w", "-s", "Claude Code-credentials"],
       { stdio: "pipe", timeout: 5000 },
     )
       .toString()
@@ -198,6 +203,9 @@ function getGeminiCliCredential(): string | null {
   const credsPath = join(homedir(), ".gemini", "oauth_creds.json");
   const data = readJsonFile(credsPath);
   if (!isRecord(data) || typeof data.access_token !== "string") {
+    return null;
+  }
+  if (typeof data.expiry_date === "number" && data.expiry_date < Date.now()) {
     return null;
   }
   return data.access_token.trim() || null;

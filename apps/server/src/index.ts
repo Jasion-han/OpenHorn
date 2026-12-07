@@ -85,10 +85,12 @@ app.route("/data-transfer", dataTransferRoutes);
 app.route("/import", importRoutes);
 
 const port = parseInt(process.env.PORT || "3002", 10);
+const hostname = process.env.HOST || "127.0.0.1";
 
-console.log(`Server running on http://localhost:${port}`);
+console.log(`Server running on http://${hostname}:${port}`);
 
 export default {
+  hostname,
   port,
   fetch: app.fetch,
   idleTimeout: 120,

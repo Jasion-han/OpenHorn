@@ -71,12 +71,12 @@ export async function* runClaudeAgentSdk(options: SdkOptions): AsyncGenerator<Ag
       cwd: options.cwd,
       env,
       tools: { type: "preset", preset: "claude_code" },
-      permissionMode: options.permissionMode ?? "bypassPermissions",
+      permissionMode: options.permissionMode ?? "default",
       canUseTool: options.canUseTool,
       allowDangerouslySkipPermissions:
-        options.permissionMode === "bypassPermissions" || !options.permissionMode
-          ? (options.allowDangerouslySkipPermissions ?? true)
-          : options.allowDangerouslySkipPermissions,
+        options.permissionMode === "bypassPermissions"
+          ? (options.allowDangerouslySkipPermissions ?? false)
+          : false,
       maxTurns: options.maxTurns,
       ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
       ...(options.mcpServers && Object.keys(options.mcpServers).length > 0
