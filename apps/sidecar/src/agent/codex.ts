@@ -209,6 +209,7 @@ export async function runCodexAgent(
   const fullAccess = input.permissionMode === "full-access";
   const approvalPolicy = fullAccess ? "never" : "untrusted";
   const sandbox = fullAccess ? "danger-full-access" : "workspace-write";
+  registerCodexExitCleanup();
   const proc = (dependencies.spawn ?? spawn)(
     codexPath,
     [
@@ -231,6 +232,7 @@ export async function runCodexAgent(
       env: buildCodexEnv(),
     },
   );
+  if (proc.pid) activeCodexPids.add(proc.pid);
   // Drain diagnostics immediately; a full stderr pipe can otherwise deadlock
   // the child while the client is waiting for its next JSON-RPC response.
   proc.stderr?.resume();
@@ -258,6 +260,7 @@ export async function runCodexAgent(
       }
     };
     const settleClosed = () => {
+      if (proc.pid) activeCodexPids.delete(proc.pid);
       // The app-server can exit before descendants finish handling SIGTERM.
       // Its process group remains owned even after the leader exits.
       killChild("SIGKILL");
@@ -470,6 +473,25 @@ export async function runCodexAgent(
   });
 }
 
+const activeCodexPids = new Set<number>();
+let codexExitHookRegistered = false;
+
+function registerCodexExitCleanup() {
+  if (codexExitHookRegistered) return;
+  codexExitHookRegistered = true;
+  process.once("exit", () => {
+    for (const pid of activeCodexPids) {
+      try {
+        if (process.platform !== "win32") process.kill(-pid, "SIGKILL");
+        else process.kill(pid, "SIGKILL");
+      } catch {
+        /* Already dead. */
+      }
+    }
+    activeCodexPids.clear();
+  });
+}
+
 async function findCodexBinary(): Promise<string | null> {
   const { existsSync: fsExists } = await import("node:fs");
   for (const p of [
@@ -479,16 +501,26 @@ async function findCodexBinary(): Promise<string | null> {
   ]) {
     if (fsExists(p)) return p;
   }
-  const { execSync } = await import("node:child_process");
-  try {
-    const path = execSync("which codex", {
-      timeout: 5000,
-      env: { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` },
-    })
-      .toString()
-      .trim();
-    return path || null;
-  } catch {
-    return null;
-  }
+  const { execFile } = await import("node:child_process");
+  return new Promise((resolve) => {
+    execFile(
+      "which",
+      ["codex"],
+      {
+        timeout: 5000,
+        env: sanitizeChildEnv({
+          ...process.env,
+          PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin`,
+        }),
+      },
+      (err, stdout) => {
+        if (err) {
+          resolve(null);
+          return;
+        }
+        const resolved = (stdout || "").toString().trim();
+        resolve(resolved || null);
+      },
+    );
+  });
 }

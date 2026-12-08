@@ -79,7 +79,7 @@ import { assertAgentContext, boundAgentHistory } from "./contextPolicy";
 import { type AgentEvent, buildUsageEvent, toCount } from "./events";
 import { buildIntentContext } from "./intent-context";
 import { applyMcpSearchPolicy } from "./mcp-search-policy";
-import { capMcpTools, connectMcpTools } from "./mcp-tools";
+import { capMcpTools, connectMcpTools, truncateToolOutput } from "./mcp-tools";
 import { fetchPublicPage, readDirectPageBody } from "./public-page-fetch";
 import { runShellCommand } from "./shell";
 import { buildSkillsPromptSection, type MaterializedSkill } from "./skills";
@@ -257,11 +257,12 @@ export async function executeTool(
     }
     if (options?.signal?.aborted) return "Command cancelled";
 
-    return runShellCommand(command, cwd, {
+    const shellOutput = await runShellCommand(command, cwd, {
       signal: options?.signal,
       timeoutMs: BASH_TIMEOUT_MS,
       maxBuffer: BASH_MAX_BUFFER,
     });
+    return truncateToolOutput(shellOutput);
   }
 
   if (name === "read_file") {
@@ -1178,6 +1179,8 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
         if (ame.type === "text_delta") {
           turnTextBuffer += ame.delta;
           input.onEvent({ type: "final_text", content: ame.delta });
+        } else if (ame.type === "thinking_delta" && ame.delta) {
+          input.onEvent({ type: "thinking", content: ame.delta });
         } else if (ame.type === "toolcall_start") {
           // The model has started emitting a tool call. Its arguments JSON may
           // take seconds to stream, so flush the text into reasoning and show
@@ -1275,8 +1278,10 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
     }
     await agent.waitForIdle();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    input.onEvent({ type: "error", content: msg });
+    if (!input.abortController.signal.aborted) {
+      const msg = err instanceof Error ? err.message : String(err);
+      input.onEvent({ type: "error", content: msg });
+    }
   } finally {
     input.abortController.signal.removeEventListener("abort", onAbort);
     await mcpCleanup?.();

@@ -26,6 +26,8 @@ import { assertAgentContext, boundAgentHistory } from "./contextPolicy";
 import { executeTool, initialSearchSource } from "./direct";
 import { type AgentEvent, buildUsageEvent, toCount } from "./events";
 import { buildIntentContext } from "./intent-context";
+import { applyMcpSearchPolicy } from "./mcp-search-policy";
+import { capMcpTools, connectMcpTools, truncateToolOutput } from "./mcp-tools";
 import { buildSkillsPromptSection, type MaterializedSkill } from "./skills";
 import { buildAgentSystemPrompt, buildReActBehaviorSection } from "./system-prompt";
 
@@ -53,17 +55,9 @@ export type RunClaudeAgentInput = {
   nativeSearchConnection?: import("shared/deepseek-native-search").NativeSearchConnection;
   openRouterSearchConnection?: import("shared/openrouter-search").OpenRouterSearchConnection;
   searchProvider?: import("shared/search").PreferredSearchProvider;
-  /**
-   * Enabled MCP servers, keyed by name, already in the Claude Agent SDK's
-   * shape (`{ type, command, args, env }` for stdio; `{ type, url, headers }`
-   * for http/sse). The SDK launches stdio servers itself and exposes their
-   * tools to the model — they're additive to the built-in `tools` allowlist.
-   *
-   * NOTE: MCP tools are NOT yet wired into the self-managed loop. They still
-   * require the Claude Agent SDK path. This is noted as out-of-scope in the
-   * PRD and will be migrated separately.
-   */
+  /** Enabled MCP servers keyed by name (stdio / http / sse), bridged via the shared MCP pool. */
   mcpServers?: Record<string, Record<string, unknown>>;
+  targetMcpServer?: string;
   conversationHistory?: Array<{ role: "user" | "assistant"; content: string }>;
   attachments?: AttachmentPart[];
   /**
@@ -492,8 +486,39 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
     intentResult.context,
   ]);
 
-  // Build tool definitions
+  // Build built-in + bridged MCP tool definitions
   const anthropicTools = buildAnthropicTools({ webSearchEnabled: input.webSearchEnabled });
+  const mcpToolMap = new Map<
+    string,
+    {
+      execute: (
+        toolCallId: string,
+        params: Record<string, unknown>,
+        signal?: AbortSignal,
+      ) => Promise<{ content: Array<{ type: string; text?: string }> }>;
+    }
+  >();
+  let mcpCleanup: (() => Promise<void>) | null = null;
+  if (input.mcpServers && Object.keys(input.mcpServers).length > 0) {
+    const connected = await connectMcpTools(input.mcpServers);
+    mcpCleanup = connected.cleanup;
+    const mcpTools = capMcpTools(
+      anthropicTools.length,
+      applyMcpSearchPolicy(connected.toolsByServer, input),
+    );
+    for (const tool of mcpTools) {
+      const schema =
+        tool.parameters && typeof tool.parameters === "object"
+          ? (tool.parameters as Anthropic.Tool.InputSchema)
+          : ({ type: "object", properties: {} } as Anthropic.Tool.InputSchema);
+      anthropicTools.push({
+        name: tool.name,
+        description: tool.description,
+        input_schema: schema,
+      });
+      mcpToolMap.set(tool.name, tool as unknown as Parameters<typeof mcpToolMap.set>[1]);
+    }
+  }
 
   // Skill read-allow roots for workspace boundary checks
   const skillRoots = (input.skills ?? []).map((s) => s.skillDir);
@@ -750,23 +775,38 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
 
         // --- Map tool name/params and execute ---
         input.abortController.signal.throwIfAborted();
-        const mapped = mapToolForExecution(block.name, toolInput);
-        const result = await executeTool(mapped.executorName, mapped.executorInput, input.cwd, {
-          permissionMode: "full-access",
-          webSearchEnabled: input.webSearchEnabled,
-          tavilyApiKey: input.tavilyApiKey,
-          deepseekApiKey: input.deepseekApiKey,
-          toolConnection: input.toolConnection,
-          nativeSearchConnection: input.nativeSearchConnection,
-          openRouterSearchConnection: input.openRouterSearchConnection,
-          searchProvider: input.searchProvider,
-          onSearchSource: (source) => {
-            searchSource = source;
-          },
-          checkpoint: input.checkpoint,
-          readAllowRoots: skillRoots,
-          signal: input.abortController.signal,
-        });
+        const mcpTool = mcpToolMap.get(block.name);
+        let result: string;
+        if (mcpTool) {
+          const mcpResult = await mcpTool.execute(
+            block.id,
+            toolInput,
+            input.abortController.signal,
+          );
+          const rawText = mcpResult.content
+            .filter((part) => part.type === "text" && typeof part.text === "string")
+            .map((part) => part.text ?? "")
+            .join("\n");
+          result = truncateToolOutput(rawText || "(no output)");
+        } else {
+          const mapped = mapToolForExecution(block.name, toolInput);
+          result = await executeTool(mapped.executorName, mapped.executorInput, input.cwd, {
+            permissionMode: "full-access",
+            webSearchEnabled: input.webSearchEnabled,
+            tavilyApiKey: input.tavilyApiKey,
+            deepseekApiKey: input.deepseekApiKey,
+            toolConnection: input.toolConnection,
+            nativeSearchConnection: input.nativeSearchConnection,
+            openRouterSearchConnection: input.openRouterSearchConnection,
+            searchProvider: input.searchProvider,
+            onSearchSource: (source) => {
+              searchSource = source;
+            },
+            checkpoint: input.checkpoint,
+            readAllowRoots: skillRoots,
+            signal: input.abortController.signal,
+          });
+        }
         input.abortController.signal.throwIfAborted();
 
         input.onEvent({
@@ -793,6 +833,7 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
       }
     }
   } finally {
+    await mcpCleanup?.();
     // Always finalize the checkpoint when this run actually backed up files,
     // even on abort or a mid-stream throw. Otherwise manifest.json is never
     // written and rollbackCheckpoint() fails with ENOENT.

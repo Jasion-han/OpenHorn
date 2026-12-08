@@ -39,6 +39,21 @@ const TOOL_CALL_TIMEOUT_MS = 60_000;
 // combined built-in + MCP tool count at 120 to keep headroom under that limit.
 export const MAX_TOTAL_TOOLS = 120;
 
+// Cap individual tool output fed back to the model so a single noisy command
+// or MCP response cannot blow out the context budget.
+export const MAX_MODEL_TOOL_OUTPUT_CHARS = 48_000;
+
+export function truncateToolOutput(
+  text: string,
+  maxChars: number = MAX_MODEL_TOOL_OUTPUT_CHARS,
+): string {
+  if (text.length <= maxChars) return text;
+  const head = Math.floor(maxChars * 0.75);
+  const tail = maxChars - head;
+  const omitted = text.length - maxChars;
+  return `${text.slice(0, head)}\n\n...[${omitted.toLocaleString()} chars truncated]...\n\n${text.slice(text.length - tail)}`;
+}
+
 function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
@@ -156,7 +171,10 @@ async function connectServer(
             `callTool ${serverName}/${tool.name}`,
             signal,
           );
-          return { content: [{ type: "text", text: extractText(result) }], details: undefined };
+          return {
+            content: [{ type: "text", text: truncateToolOutput(extractText(result)) }],
+            details: undefined,
+          };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {

@@ -1,6 +1,25 @@
 import { spawn } from "node:child_process";
 import { sanitizeChildEnv } from "./childEnv";
 
+const activeShellPids = new Set<number>();
+let exitHookRegistered = false;
+
+function registerExitCleanup() {
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+  process.once("exit", () => {
+    for (const pid of activeShellPids) {
+      try {
+        if (process.platform !== "win32") process.kill(-pid, "SIGKILL");
+        else process.kill(pid, "SIGKILL");
+      } catch {
+        /* Already exited. */
+      }
+    }
+    activeShellPids.clear();
+  });
+}
+
 /** Run one owned shell job; cancellation also stops its background descendants. */
 export async function runShellCommand(
   command: string,
@@ -8,6 +27,7 @@ export async function runShellCommand(
   options: { signal?: AbortSignal; timeoutMs: number; maxBuffer: number },
 ): Promise<string> {
   if (options.signal?.aborted) return "Command cancelled";
+  registerExitCleanup();
   return new Promise((resolve) => {
     const child = spawn(command, [], {
       cwd,
@@ -16,6 +36,7 @@ export async function runShellCommand(
       stdio: ["ignore", "pipe", "pipe"],
       env: sanitizeChildEnv(process.env),
     });
+    if (child.pid) activeShellPids.add(child.pid);
     let failure: string | undefined;
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
@@ -56,6 +77,7 @@ export async function runShellCommand(
       failure = error.message;
     });
     child.once("close", (code) => {
+      if (child.pid) activeShellPids.delete(child.pid);
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", cancel);
       const output = [

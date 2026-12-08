@@ -758,6 +758,7 @@ async function onRequest(ws: import("bun").ServerWebSocket<unknown>, request: Ws
               openRouterSearchConnection,
               searchProvider,
               mcpServers,
+              targetMcpServer,
               conversationHistory,
               attachments,
               skills: materializedSkills,
