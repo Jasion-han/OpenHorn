@@ -31,6 +31,7 @@ pnpm format                         # Biome auto-fix formatting
 pnpm --filter server exec bun test              # Run all server tests
 pnpm --filter server exec bun test <file>        # Run single test file
 pnpm --filter server exec tsc --noEmit           # Server type check
+pnpm --filter server run compile:tauri:host      # Recompile embedded server binary for Tauri bundle
 
 # Desktop
 pnpm --filter desktop exec bun test             # Desktop tests

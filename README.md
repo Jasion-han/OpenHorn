@@ -191,12 +191,15 @@ Before deploying or sharing:
 
 ## Status
 
-OpenHorn **v1.0 (macOS Apple Silicon Milestone)** is feature-complete for personal local desktop + local/self-hosted server workflows:
-- **Primary supported target**: macOS (Apple Silicon) Tauri desktop client paired with the local Bun server (`127.0.0.1:3002`) and bundled `openhorn-sidecar`.
-- **Known v1.0 boundaries**:
-  - `apps/server` runs separately from the Tauri bundle (local `pnpm dev:server` or `docker compose up --build`).
-  - Full MCP tool execution is supported in both the Direct and Claude runtimes (ACP forwards `stdio` MCP servers).
-  - Windows / Linux desktop packaging and cross-platform external editor detection are not included in v1.0.
+OpenHorn **v2.0 (macOS Apple Silicon Standalone Milestone)** is complete for local desktop and self-hosted workflows:
+- **Standalone desktop bundle**: Tauri bundles both `openhorn-sidecar` and `openhorn-server` (`pnpm --filter sidecar run compile:tauri:host && pnpm --filter server run compile:tauri:host`). On launch, the desktop host reuses an already-running local server on port `3002` or automatically starts the embedded server with persistent app-data storage and generated secrets.
+- **Agent Harness capabilities**:
+  - Multi-engine local execution: Claude (`@anthropic-ai/sdk` + MCP), Direct (`pi-agent-core` + MCP), Codex CLI, and ACP agents.
+  - Automatic context compaction (`apps/sidecar/src/agent/compaction.ts`) when long tool transcripts approach the model context window.
+  - Isolated read-only `subagent` / `Subagent` delegation tool for workspace exploration without crowding the main context.
+  - Project & user Hooks (`<workspace>/.openhorn/hooks.json` and `~/.openhorn/hooks.json`) supporting `PreToolUse` blocking and `PostToolUse` context injection.
+- **Known boundaries**:
+  - Windows / Linux desktop packaging and cross-platform external editor detection are not included in v2.0.
 
 ### Optional Jev decision assistance
 

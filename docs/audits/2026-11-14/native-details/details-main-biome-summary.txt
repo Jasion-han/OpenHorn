@@ -1,4 +1,0 @@
-> openhorn@ check <project-root>
-> biome check .
-
-Checked 868 files in 2s. No fixes applied.
