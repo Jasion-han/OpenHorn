@@ -35,7 +35,7 @@ import {
   TooltipTrigger,
 } from "ui";
 import { channelModelUpdates } from "../../lib/contextWindowDraft";
-import { formatChannelLabel, getChannelLabel } from "../../lib/i18n/agent";
+import { formatChannelLabel, getChannelLabel, getRuntimeUiLabel } from "../../lib/i18n/agent";
 import { notifyError, notifySuccess, notifyWarning } from "../../lib/notify";
 import { createServerApi } from "../../lib/serverApi";
 import { useChatStore } from "../../stores/chatStore";
@@ -574,7 +574,9 @@ export function ChannelSettings() {
                         <span className="sr-only">{channel.provider}</span>
                       </Badge>
                       {channel.protocol === "acp" ? (
-                        <span className="break-all">ACP 本地 Agent</span>
+                        <span className="break-all">
+                          {getRuntimeUiLabel("channelAcpLocalAgent")}
+                        </span>
                       ) : (
                         <>
                           {channel.defaultModelId && (
@@ -755,11 +757,11 @@ export function ChannelSettings() {
                     {acpModelsLoading ? (
                       <div className="flex items-center gap-2 rounded-lg border border-dashed border-border/60 px-3 py-4 text-sm text-muted-foreground">
                         <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-                        <span>正在获取模型列表…</span>
+                        <span>{getRuntimeUiLabel("channelFetchingModels")}</span>
                       </div>
                     ) : acpModels.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-border/60 px-3 py-4 text-sm text-muted-foreground">
-                        未获取到模型，请确认 Agent 已正确配置。
+                        {getRuntimeUiLabel("channelNoModelsDetected")}
                       </div>
                     ) : (
                       <div className="max-h-[400px] overflow-y-auto rounded-md">

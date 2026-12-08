@@ -37,6 +37,7 @@ async function invoke(kind: "create" | "update", config: string) {
     notifyError: (...args: string[]) => errors.push(args),
     notifySuccess: noop,
     getMcpLabel: (key: string) => key,
+    getMcpSettingsLabel: (key: string) => key,
     setLoading: (value: boolean) => busy.push(value),
     setEditSaving: (value: boolean) => busy.push(value),
     setMcpModalOpen: noop,

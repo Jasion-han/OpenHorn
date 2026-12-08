@@ -2383,3 +2383,174 @@ export function formatLibraryLabel(key: LibraryLabelKey, values: Record<string, 
     name in values ? String(values[name]) : placeholder,
   );
 }
+
+export const mcpSettingsLabels = {
+  loadFailedTitle: "加载失败",
+  loadFailedFallback: "无法加载 MCP 配置。",
+  configErrorTitle: "配置错误",
+  nameRequired: "请填写 MCP Server 名称。",
+  duplicateNameTitle: "名称重复",
+  duplicateNameMessage: "已存在名为「{name}」的 MCP Server。",
+  createdTitle: "已创建",
+  createdMessage: "MCP Server 已添加。",
+  createFailedTitle: "创建失败",
+  createFailedFallback: "无法创建 MCP Server。",
+  deletedTitle: "已删除",
+  deletedMessage: "MCP Server 已删除。",
+  deleteFailedTitle: "删除失败",
+  deleteFailedFallback: "无法删除 MCP Server。",
+  updatedTitle: "已更新",
+  statusUpdatedMessage: "MCP Server 状态已更新。",
+  updateFailedTitle: "更新失败",
+  statusUpdateFailedFallback: "无法更新 MCP Server 状态。",
+  savedTitle: "已保存",
+  savedMessage: "MCP Server 已更新。",
+  saveFailedTitle: "保存失败",
+  saveFailedFallback: "无法更新 MCP Server。",
+  scanFailedTitle: "扫描失败",
+  scanFailedFallback: "无法扫描本地 MCP 配置。",
+  noConfigTitle: "未发现配置",
+  noConfigMessage: "所选文件中没有可解析的 MCP server。",
+  readFailedTitle: "读取失败",
+  readFailedFallback: "无法读取所选文件。",
+  unselectedTitle: "未选择",
+  unselectedMessage: "请至少勾选一个要导入的 MCP server。",
+  importedTitle: "已导入",
+  importedMessage: "成功导入 {count} 个 MCP server。",
+  partialImportFailedTitle: "部分导入失败",
+  partialImportFailedMessage: "成功 {ok} 个，失败 {failedCount} 个：{failedNames}",
+  pageTitle: "高级工具（MCP）",
+  pageDescription:
+    "MCP 是 Agent 的附加工具层，用于私有数据源、执行器和自定义工作流，不是默认联网能力的前提。",
+  importAction: "导入",
+  addAction: "添加 MCP",
+  emptyList: "暂无 MCP Server 配置。",
+  editAction: "修改",
+  deleteAction: "删除",
+  createDialogTitle: "添加 MCP Server",
+  createDialogDescription: "填写名称、类型和 JSON 配置，创建一个新的 MCP Server。",
+  nameLabel: "名称",
+  namePlaceholder: "例如：my-mcp-server",
+  configJsonLabel: "配置 JSON",
+  cancelAction: "取消",
+  createSubmitAction: "创建",
+  editDialogTitle: "修改 MCP Server",
+  editDialogDescription: "修改该 MCP Server 的名称与 JSON 配置。",
+  savingAction: "保存中…",
+  saveAction: "保存",
+  importDialogTitle: "导入已有 MCP 配置",
+  importDialogDescriptionDesktop:
+    "已扫描本地 AI 工具的 MCP 配置；同一工具合并为一条，仅列出尚未导入的。勾选要导入的 server，或选择配置文件。",
+  importDialogDescriptionWeb: "勾选要导入的 server，或选择一个配置文件导入。",
+  pickFileAction: "选择配置文件…",
+  selectedSummary: "已选 {selected} / {total}",
+  unselectAllAction: "取消全选",
+  selectAllAction: "全选",
+  scanningLocalConfigs: "正在扫描本地配置…",
+  noDiscoverableConfigs: "未发现可导入的 MCP 配置。可点击上方「选择配置文件…」手动导入。",
+  importingAction: "导入中…",
+  importSelectedAction: "导入所选（{count}）",
+} as const;
+export type McpSettingsLabelKey = keyof typeof mcpSettingsLabels;
+export function getMcpSettingsLabel(key: McpSettingsLabelKey): string {
+  return mcpSettingsLabels[key];
+}
+export function formatMcpSettingsLabel(
+  key: McpSettingsLabelKey,
+  values: Record<string, string | number>,
+): string {
+  return getMcpSettingsLabel(key).replace(/\{(\w+)\}/g, (placeholder, name) =>
+    name in values ? String(values[name]) : placeholder,
+  );
+}
+
+export const scheduledTaskTemplateLabels = {
+  financeTitle: "每日财经资讯",
+  financePrompt:
+    "搜索并推送最近 24 小时内最值得关注的 3-5 条财经动态，涵盖股市、宏观政策和热门公司。",
+  workspaceCleanupTitle: "工作区整理",
+  workspaceCleanupPrompt:
+    "请整理当前工作目录中的散乱文件，将能够明确判断归属的文件按类别或项目移入对应子文件夹。",
+  englishWordsTitle: "每日英语单词",
+  englishWordsPrompt: "每天推荐 5 个高频、实用且适合日常交流的英语单词，包含释义、例句和记忆技巧。",
+  weeklyReportTitle: "每周工作周报",
+  weeklyReportPrompt:
+    "请根据当前工作目录中本周新增或修改的日志、待办、会议纪要、项目记录和文档，起草本周完成的工作总结。",
+  techNewsTitle: "每日科技新闻",
+  techNewsPrompt:
+    "搜索并推送今天最值得关注的 5 条科技新闻，涵盖 AI、半导体、消费电子和互联网领域。",
+  noonRelaxTitle: "午间放松推荐",
+  noonRelaxPrompt:
+    "从冷知识、短片或午后音乐中随机挑一项推荐，并简单介绍理由。帮我在午休时放松一下。",
+  dailyQuoteTitle: "每日一句话",
+  dailyQuotePrompt:
+    "推荐一句有启发的名言或哲思，附准确出处和一句简短点评。无法核实出处时不要使用。",
+  brainTeaserTitle: "每日脑筋急转弯",
+  brainTeaserPrompt: "出一道有趣的脑筋急转弯或逻辑谜题，只展示题目，等我回复后再揭晓答案。",
+  historyTodayTitle: "历史上的今天",
+  historyTodayPrompt:
+    "告诉我今天在历史上发生过哪些有趣的事，从科技、电影、音乐、体育等领域各挑一件，要有趣且值得一读。",
+  tomorrowWeatherTitle: "明日天气播报",
+  tomorrowWeatherPrompt:
+    "请查询并播报明天的天气情况，包括日期、温度范围、天气状况、降水概率、风力以及是否需要带伞或增减衣物。",
+  weekendPlanTitle: "周末去哪玩",
+  weekendPlanPrompt:
+    "查询周末天气，推荐室内和室外活动各一个，说明地点、理由、时长、费用和准备事项。",
+  dailyAiTitle: "每日 AI 动态",
+  dailyAiPrompt:
+    "搜索并推送最近 24 小时内最值得关注的 3 条 AI 动态，涵盖模型发布、研究突破和行业产品。",
+  eveningReviewTitle: "睡前一日复盘",
+  eveningReviewPrompt:
+    "引导我做今天的复盘：依次问我「今天完成了什么」「遇到了什么困难」「明天最重要的一件事是什么」，然后帮我总结成简要日志。",
+  weeklyFitnessTitle: "每周健身计划",
+  weeklyFitnessPrompt:
+    "制定本周 4 天健身计划，按推拉腿或上下肢分组，每天列出 4-5 个动作、组数和次数，并提醒注意事项。",
+  createTaskPrefill: "请帮我创建一个定时任务：",
+} as const;
+export type ScheduledTaskTemplateLabelKey = keyof typeof scheduledTaskTemplateLabels;
+export function getScheduledTaskTemplateLabel(key: ScheduledTaskTemplateLabelKey): string {
+  return scheduledTaskTemplateLabels[key];
+}
+
+export const runtimeUiLabels = {
+  fetchCredentialsFailed: "获取凭据失败",
+  unsupportedLocalProtocol: "本地运行暂不支持该协议：{protocol}",
+  invalidAcpConfig: "ACP 渠道配置无效：缺少 agent 启动命令，请在渠道设置中重新配置",
+  startLocalRunFailed: "启动本地运行失败",
+  submitApprovalFailed: "提交审批失败",
+  localRuntimeNotReady: "本地运行尚未就绪",
+  rollbackFailed: "回滚失败",
+  localRunError: "本地运行出错",
+  sidecarReconnectFailed: "sidecar 连接断开，重连失败",
+  sidecarReconnecting: "sidecar 连接断开，正在重连...",
+  backendUnavailableTitle: "后端不可用",
+  backendUnavailableMessage: "无法连接到后端服务（{base}）。请点击「重试」或检查本地 server 状态。",
+  effectiveModelChannelMissing: "该会话选择的渠道不存在或已被删除，请重新选择模型。",
+  effectiveModelChannelDisabled: "该会话选择的渠道已被禁用，请重新选择模型。",
+  effectiveModelMissing: "该会话选择的模型不存在或已被移除，请重新选择模型。",
+  effectiveModelDisabled: "该会话选择的模型已被禁用，请重新选择模型。",
+  effectiveModelIncomplete: "该会话的模型设置不完整或不可用，请重新选择模型。",
+  effectiveModelNoDefault: "未配置可用的默认渠道或默认模型，请先在设置里完成配置。",
+  attachmentPdfEmpty: "[PDF 未提取到文本内容]",
+  attachmentPdfFailed: "[PDF 解析失败，未提取内容]",
+  attachmentUnsupportedType: "[不支持的文件类型，未解析内容]",
+  attachmentReadFailed: "[读取文件失败，未解析内容]",
+  providerOpenAiCompatible: "OpenAI 兼容",
+  providerQwen: "通义千问",
+  providerDoubao: "豆包",
+  channelAcpLocalAgent: "ACP 本地 Agent",
+  channelFetchingModels: "正在获取模型列表…",
+  channelNoModelsDetected: "未获取到模型，请确认 Agent 已正确配置。",
+} as const;
+export type RuntimeUiLabelKey = keyof typeof runtimeUiLabels;
+export function getRuntimeUiLabel(key: RuntimeUiLabelKey): string {
+  return runtimeUiLabels[key];
+}
+export function formatRuntimeUiLabel(
+  key: RuntimeUiLabelKey,
+  values: Record<string, string | number>,
+): string {
+  return getRuntimeUiLabel(key).replace(/\{(\w+)\}/g, (placeholder, name) =>
+    name in values ? String(values[name]) : placeholder,
+  );
+}

@@ -12,7 +12,12 @@ import { create } from "zustand";
 import { getDesktopBackendBase } from "../lib/backendBase";
 import { DocumentInputError } from "../lib/documentInput";
 import { readDocumentInput } from "../lib/documentInputCache";
-import { formatChatLabel, getChatLabel } from "../lib/i18n/agent";
+import {
+  formatChatLabel,
+  formatRuntimeUiLabel,
+  getChatLabel,
+  getRuntimeUiLabel,
+} from "../lib/i18n/agent";
 import { createServerApi } from "../lib/serverApi";
 import type { SidecarApprovalRequest, SidecarClient } from "../lib/sidecarClient";
 import { SidecarFeatureUnavailableError } from "../lib/sidecarClient";
@@ -662,7 +667,8 @@ export function useSidecarAgentRun(): SidecarAgentRunApi {
       // A newer run may have claimed this message (or the user stopped this
       // one) while we were awaiting — that path owns the outcome now.
       if (!isLive()) return;
-      const message = error instanceof Error ? error.message : "获取凭据失败";
+      const message =
+        error instanceof Error ? error.message : getRuntimeUiLabel("fetchCredentialsFailed");
       setLastError(message);
       useChatStore.getState().applyStreamEvent(input.assistantMessageId, {
         type: "error",
@@ -681,7 +687,9 @@ export function useSidecarAgentRun(): SidecarAgentRunApi {
     ) {
       // Same as above: skip entirely if a newer run took over during the await.
       if (!isLive()) return;
-      const message = `本地运行暂不支持该协议：${credentials.protocol}`;
+      const message = formatRuntimeUiLabel("unsupportedLocalProtocol", {
+        protocol: credentials.protocol,
+      });
       setLastError(message);
       useChatStore.getState().applyStreamEvent(input.assistantMessageId, {
         type: "error",
@@ -708,7 +716,7 @@ export function useSidecarAgentRun(): SidecarAgentRunApi {
         acpAgent = { command: parsed.command, args: parsed.args, env: parsed.env };
       } catch {
         if (!isLive()) return;
-        const message = "ACP 渠道配置无效：缺少 agent 启动命令，请在渠道设置中重新配置";
+        const message = getRuntimeUiLabel("invalidAcpConfig");
         setLastError(message);
         useChatStore.getState().applyStreamEvent(input.assistantMessageId, {
           type: "error",
@@ -934,7 +942,7 @@ export function useSidecarAgentRun(): SidecarAgentRunApi {
             )
           : error instanceof Error
             ? error.message
-            : "启动本地运行失败";
+            : getRuntimeUiLabel("startLocalRunFailed");
       setLastError(message);
       useChatStore.getState().applyStreamEvent(input.assistantMessageId, {
         type: "error",
@@ -983,7 +991,8 @@ export function useSidecarAgentRun(): SidecarAgentRunApi {
       }
     } catch (error) {
       if (controlRef.current !== control) return;
-      const message = error instanceof Error ? error.message : "提交审批失败";
+      const message =
+        error instanceof Error ? error.message : getRuntimeUiLabel("submitApprovalFailed");
       setLastError(message);
     }
   };
@@ -1004,7 +1013,7 @@ export function useSidecarAgentRun(): SidecarAgentRunApi {
       return;
     const client = useSidecarStore.getState().client;
     if (!client) {
-      setRollbackError("本地运行尚未就绪");
+      setRollbackError(getRuntimeUiLabel("localRuntimeNotReady"));
       return;
     }
     setIsRollingBack(true);
@@ -1016,7 +1025,7 @@ export function useSidecarAgentRun(): SidecarAgentRunApi {
         setLastFinishedConversationId(null);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "回滚失败";
+      const message = error instanceof Error ? error.message : getRuntimeUiLabel("rollbackFailed");
       setRollbackError(message);
     } finally {
       setIsRollingBack(false);

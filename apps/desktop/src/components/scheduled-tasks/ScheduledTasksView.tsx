@@ -41,7 +41,7 @@ import {
   Switch,
 } from "ui";
 import { wakeBackgroundTaskRunner } from "../../lib/backgroundTaskRunner";
-import { getScheduledTaskLabel } from "../../lib/i18n/agent";
+import { getScheduledTaskLabel, getScheduledTaskTemplateLabel } from "../../lib/i18n/agent";
 import { notifyError, notifySuccess } from "../../lib/notify";
 import { useChatStore } from "../../stores/chatStore";
 import { useDesktopShellStore } from "../../stores/desktopShellStore";
@@ -57,105 +57,99 @@ const TEMPLATES: {
   icon: typeof FileText;
 }[] = [
   {
-    title: "每日财经资讯",
-    prompt: "搜索并推送最近 24 小时内最值得关注的 3-5 条财经动态，涵盖股市、宏观政策和热门公司。",
+    title: getScheduledTaskTemplateLabel("financeTitle"),
+    prompt: getScheduledTaskTemplateLabel("financePrompt"),
     frequency: "daily",
     time: "08:00",
     icon: FileText,
   },
   {
-    title: "工作区整理",
-    prompt:
-      "请整理当前工作目录中的散乱文件，将能够明确判断归属的文件按类别或项目移入对应子文件夹。",
+    title: getScheduledTaskTemplateLabel("workspaceCleanupTitle"),
+    prompt: getScheduledTaskTemplateLabel("workspaceCleanupPrompt"),
     frequency: "weekly_mon",
     time: "09:30",
     icon: Calendar,
   },
   {
-    title: "每日英语单词",
-    prompt: "每天推荐 5 个高频、实用且适合日常交流的英语单词，包含释义、例句和记忆技巧。",
+    title: getScheduledTaskTemplateLabel("englishWordsTitle"),
+    prompt: getScheduledTaskTemplateLabel("englishWordsPrompt"),
     frequency: "daily",
     time: "09:00",
     icon: Languages,
   },
   {
-    title: "每周工作周报",
-    prompt:
-      "请根据当前工作目录中本周新增或修改的日志、待办、会议纪要、项目记录和文档，起草本周完成的工作总结。",
+    title: getScheduledTaskTemplateLabel("weeklyReportTitle"),
+    prompt: getScheduledTaskTemplateLabel("weeklyReportPrompt"),
     frequency: "weekly_fri",
     time: "17:00",
     icon: FileText,
   },
   {
-    title: "每日科技新闻",
-    prompt: "搜索并推送今天最值得关注的 5 条科技新闻，涵盖 AI、半导体、消费电子和互联网领域。",
+    title: getScheduledTaskTemplateLabel("techNewsTitle"),
+    prompt: getScheduledTaskTemplateLabel("techNewsPrompt"),
     frequency: "daily",
     time: "08:30",
     icon: Globe,
   },
   {
-    title: "午间放松推荐",
-    prompt: "从冷知识、短片或午后音乐中随机挑一项推荐，并简单介绍理由。帮我在午休时放松一下。",
+    title: getScheduledTaskTemplateLabel("noonRelaxTitle"),
+    prompt: getScheduledTaskTemplateLabel("noonRelaxPrompt"),
     frequency: "daily",
     time: "12:30",
     icon: Coffee,
   },
   {
-    title: "每日一句话",
-    prompt: "推荐一句有启发的名言或哲思，附准确出处和一句简短点评。无法核实出处时不要使用。",
+    title: getScheduledTaskTemplateLabel("dailyQuoteTitle"),
+    prompt: getScheduledTaskTemplateLabel("dailyQuotePrompt"),
     frequency: "daily",
     time: "07:30",
     icon: MessageCircle,
   },
   {
-    title: "每日脑筋急转弯",
-    prompt: "出一道有趣的脑筋急转弯或逻辑谜题，只展示题目，等我回复后再揭晓答案。",
+    title: getScheduledTaskTemplateLabel("brainTeaserTitle"),
+    prompt: getScheduledTaskTemplateLabel("brainTeaserPrompt"),
     frequency: "daily",
     time: "10:00",
     icon: Lightbulb,
   },
   {
-    title: "历史上的今天",
-    prompt:
-      "告诉我今天在历史上发生过哪些有趣的事，从科技、电影、音乐、体育等领域各挑一件，要有趣且值得一读。",
+    title: getScheduledTaskTemplateLabel("historyTodayTitle"),
+    prompt: getScheduledTaskTemplateLabel("historyTodayPrompt"),
     frequency: "daily",
     time: "08:30",
     icon: Calendar,
   },
   {
-    title: "明日天气播报",
-    prompt:
-      "请查询并播报明天的天气情况，包括日期、温度范围、天气状况、降水概率、风力以及是否需要带伞或增减衣物。",
+    title: getScheduledTaskTemplateLabel("tomorrowWeatherTitle"),
+    prompt: getScheduledTaskTemplateLabel("tomorrowWeatherPrompt"),
     frequency: "daily",
     time: "17:30",
     icon: CloudSun,
   },
   {
-    title: "周末去哪玩",
-    prompt: "查询周末天气，推荐室内和室外活动各一个，说明地点、理由、时长、费用和准备事项。",
+    title: getScheduledTaskTemplateLabel("weekendPlanTitle"),
+    prompt: getScheduledTaskTemplateLabel("weekendPlanPrompt"),
     frequency: "weekly_fri",
     time: "18:00",
     icon: MapPin,
   },
   {
-    title: "每日 AI 动态",
-    prompt: "搜索并推送最近 24 小时内最值得关注的 3 条 AI 动态，涵盖模型发布、研究突破和行业产品。",
+    title: getScheduledTaskTemplateLabel("dailyAiTitle"),
+    prompt: getScheduledTaskTemplateLabel("dailyAiPrompt"),
     frequency: "daily",
     time: "09:00",
     icon: Zap,
   },
   {
-    title: "睡前一日复盘",
-    prompt:
-      "引导我做今天的复盘：依次问我「今天完成了什么」「遇到了什么困难」「明天最重要的一件事是什么」，然后帮我总结成简要日志。",
+    title: getScheduledTaskTemplateLabel("eveningReviewTitle"),
+    prompt: getScheduledTaskTemplateLabel("eveningReviewPrompt"),
     frequency: "daily",
     time: "22:00",
     icon: Moon,
   },
   {
-    title: "每周健身计划",
-    prompt:
-      "制定本周 4 天健身计划，按推拉腿或上下肢分组，每天列出 4-5 个动作、组数和次数，并提醒注意事项。",
+    title: getScheduledTaskTemplateLabel("weeklyFitnessTitle"),
+    prompt: getScheduledTaskTemplateLabel("weeklyFitnessPrompt"),
     frequency: "weekly_mon",
     time: "07:30",
     icon: Activity,
@@ -403,7 +397,7 @@ export function ScheduledTasksView() {
                 <DropdownMenuItem
                   onClick={() => {
                     startNewConversation();
-                    setPrefillComposer("请帮我创建一个定时任务：");
+                    setPrefillComposer(getScheduledTaskTemplateLabel("createTaskPrefill"));
                     setActiveView("chat");
                   }}
                 >

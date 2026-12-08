@@ -1,5 +1,6 @@
 import type { Channel, Conversation } from "../types/chat";
 import { getGlobalDefaultChannel } from "./defaultChannel";
+import { getRuntimeUiLabel } from "./i18n/agent";
 
 export type EffectiveModelResult =
   | {
@@ -28,14 +29,14 @@ export function getEffectiveModelForConversation(
       return {
         ok: false,
         scope: "conversation",
-        reason: "该会话选择的渠道不存在或已被删除，请重新选择模型。",
+        reason: getRuntimeUiLabel("effectiveModelChannelMissing"),
       };
     }
     if (!channel.enabled) {
       return {
         ok: false,
         scope: "conversation",
-        reason: "该会话选择的渠道已被禁用，请重新选择模型。",
+        reason: getRuntimeUiLabel("effectiveModelChannelDisabled"),
       };
     }
 
@@ -59,14 +60,14 @@ export function getEffectiveModelForConversation(
       return {
         ok: false,
         scope: "conversation",
-        reason: "该会话选择的模型不存在或已被移除，请重新选择模型。",
+        reason: getRuntimeUiLabel("effectiveModelMissing"),
       };
     }
     if (!model.enabled) {
       return {
         ok: false,
         scope: "conversation",
-        reason: "该会话选择的模型已被禁用，请重新选择模型。",
+        reason: getRuntimeUiLabel("effectiveModelDisabled"),
       };
     }
 
@@ -87,14 +88,14 @@ export function getEffectiveModelForConversation(
       return {
         ok: false,
         scope: "conversation",
-        reason: "该会话的模型设置不完整或不可用，请重新选择模型。",
+        reason: getRuntimeUiLabel("effectiveModelIncomplete"),
       };
     }
 
     return {
       ok: false,
       scope: "global",
-      reason: "未配置可用的默认渠道或默认模型，请先在设置里完成配置。",
+      reason: getRuntimeUiLabel("effectiveModelNoDefault"),
     };
   }
 

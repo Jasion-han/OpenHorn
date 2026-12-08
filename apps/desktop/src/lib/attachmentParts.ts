@@ -1,4 +1,5 @@
 import type { AttachmentPart } from "shared/types";
+import { getRuntimeUiLabel } from "./i18n/agent";
 
 /**
  * Converts the desktop composer's raw `File[]` into normalized
@@ -153,14 +154,14 @@ async function fileToAttachmentPart(file: File, signal?: AbortSignal): Promise<A
         kind: "file",
         fileName: file.name,
         mediaType: "application/pdf",
-        text: text || "[PDF 未提取到文本内容]",
+        text: text || getRuntimeUiLabel("attachmentPdfEmpty"),
       };
     } catch {
       return {
         kind: "file",
         fileName: file.name,
         mediaType: "application/pdf",
-        text: "[PDF 解析失败，未提取内容]",
+        text: getRuntimeUiLabel("attachmentPdfFailed"),
       };
     }
   }
@@ -174,7 +175,7 @@ async function fileToAttachmentPart(file: File, signal?: AbortSignal): Promise<A
     kind: "file",
     fileName: file.name,
     mediaType,
-    text: "[不支持的文件类型，未解析内容]",
+    text: getRuntimeUiLabel("attachmentUnsupportedType"),
   };
 }
 
@@ -194,7 +195,7 @@ export async function filesToAttachmentParts(
         kind: "file",
         fileName: file.name,
         mediaType: file.type || "application/octet-stream",
-        text: "[读取文件失败，未解析内容]",
+        text: getRuntimeUiLabel("attachmentReadFailed"),
       });
     }
   }

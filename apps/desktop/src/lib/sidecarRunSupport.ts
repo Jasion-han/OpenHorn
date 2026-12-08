@@ -14,6 +14,7 @@ import { TOOL_RUNTIME_SETTING, type ToolConnection } from "shared/tool-connectio
 import { useChatStore } from "../stores/chatStore";
 import type { AgentTaskStreamEvent } from "./agentTaskStream";
 import { decisionApi } from "./decisionApi";
+import { getRuntimeUiLabel } from "./i18n/agent";
 import { normalizeMcpServerConfig } from "./mcpServerConfig";
 import type { ServerApi } from "./serverApi";
 import { discoverSkills, skillsDisabledList } from "./tauriBridge";
@@ -356,7 +357,7 @@ export function applySidecarEventToChat(
     return { kind: "done" };
   }
   if (event.type === "error") {
-    const message = event.content || "本地运行出错";
+    const message = event.content || getRuntimeUiLabel("localRunError");
     store.applyStreamEvent(assistantMessageId, { type: "error", message });
     return { kind: "error", message };
   }

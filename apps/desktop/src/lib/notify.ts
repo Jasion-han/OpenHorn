@@ -1,5 +1,6 @@
 import { type ExternalToast, toast } from "ui";
 import { getDesktopBackendBase } from "./backendBase";
+import { formatRuntimeUiLabel, getRuntimeUiLabel } from "./i18n/agent";
 
 const lastShownAt = new Map<string, number>();
 
@@ -27,8 +28,8 @@ export function notifyError(title: string, message: string, options?: NotifyOpti
   if (typeof message === "string" && isLikelyBrowserFetchFailure(message)) {
     notifyErrorOnce(
       "backend_down",
-      "后端不可用",
-      `无法连接到后端服务（${getDesktopBackendBase()}）。请启动 server 后点击「重试」。`,
+      getRuntimeUiLabel("backendUnavailableTitle"),
+      formatRuntimeUiLabel("backendUnavailableMessage", { base: getDesktopBackendBase() }),
     );
     return;
   }

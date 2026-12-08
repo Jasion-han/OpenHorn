@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { getRuntimeUiLabel } from "../lib/i18n/agent";
 import { SidecarClient, type SidecarEndpoint } from "../lib/sidecarClient";
 
 /**
@@ -156,7 +157,11 @@ export function createDesktopSidecarStore(options: CreateSidecarStoreOptions) {
       clearReconnectTimer();
       if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
         recovering = false;
-        set({ status: "error", client: null, lastError: "sidecar 连接断开，重连失败" });
+        set({
+          status: "error",
+          client: null,
+          lastError: getRuntimeUiLabel("sidecarReconnectFailed"),
+        });
         return;
       }
       const delay = Math.min(
@@ -260,7 +265,7 @@ export function createDesktopSidecarStore(options: CreateSidecarStoreOptions) {
             status: "error",
             client: null,
             workspaceRoot: null,
-            lastError: "sidecar 连接断开，正在重连...",
+            lastError: getRuntimeUiLabel("sidecarReconnecting"),
           });
           scheduleReconnect(owner, capturedPlatform);
         };

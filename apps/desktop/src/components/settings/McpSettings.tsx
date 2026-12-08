@@ -28,7 +28,13 @@ import {
   Switch,
   Textarea,
 } from "ui";
-import { formatImportLabel, getImportLabel, getMcpLabel } from "../../lib/i18n/agent";
+import {
+  formatImportLabel,
+  formatMcpSettingsLabel,
+  getImportLabel,
+  getMcpLabel,
+  getMcpSettingsLabel,
+} from "../../lib/i18n/agent";
 import { notifyError, notifySuccess, notifyWarning } from "../../lib/notify";
 import { createServerApi } from "../../lib/serverApi";
 import {
@@ -166,7 +172,10 @@ export function McpSettings() {
       );
       setMcpServers(next);
     } catch (error) {
-      notifyError("加载失败", error instanceof Error ? error.message : "无法加载 MCP 配置。");
+      notifyError(
+        getMcpSettingsLabel("loadFailedTitle"),
+        error instanceof Error ? error.message : getMcpSettingsLabel("loadFailedFallback"),
+      );
     } finally {
       setLoading(false);
     }
@@ -189,11 +198,14 @@ export function McpSettings() {
 
   const handleCreateMcp = async () => {
     if (!mcpName.trim()) {
-      notifyError("配置错误", "请填写 MCP Server 名称。");
+      notifyError(getMcpSettingsLabel("configErrorTitle"), getMcpSettingsLabel("nameRequired"));
       return;
     }
     if (mcpServers.some((s) => s.name === mcpName.trim())) {
-      notifyError("名称重复", `已存在名为「${mcpName.trim()}」的 MCP Server。`);
+      notifyError(
+        getMcpSettingsLabel("duplicateNameTitle"),
+        formatMcpSettingsLabel("duplicateNameMessage", { name: mcpName.trim() }),
+      );
       return;
     }
 
@@ -229,9 +241,12 @@ export function McpSettings() {
       setMcpName("");
       setMcpConfig("{\n  \n}");
       await loadServers();
-      notifySuccess("已创建", "MCP Server 已添加。");
+      notifySuccess(getMcpSettingsLabel("createdTitle"), getMcpSettingsLabel("createdMessage"));
     } catch (error) {
-      notifyError("创建失败", error instanceof Error ? error.message : "无法创建 MCP Server。");
+      notifyError(
+        getMcpSettingsLabel("createFailedTitle"),
+        error instanceof Error ? error.message : getMcpSettingsLabel("createFailedFallback"),
+      );
     } finally {
       setLoading(false);
     }
@@ -242,9 +257,12 @@ export function McpSettings() {
     try {
       await api.mcp.deleteServer(id);
       await loadServers();
-      notifySuccess("已删除", "MCP Server 已删除。");
+      notifySuccess(getMcpSettingsLabel("deletedTitle"), getMcpSettingsLabel("deletedMessage"));
     } catch (error) {
-      notifyError("删除失败", error instanceof Error ? error.message : "无法删除 MCP Server。");
+      notifyError(
+        getMcpSettingsLabel("deleteFailedTitle"),
+        error instanceof Error ? error.message : getMcpSettingsLabel("deleteFailedFallback"),
+      );
     } finally {
       setMcpBusyId(null);
     }
@@ -255,11 +273,14 @@ export function McpSettings() {
     try {
       await api.mcp.updateServer(server.id, { isEnabled: !server.isEnabled });
       await loadServers();
-      notifySuccess("已更新", "MCP Server 状态已更新。");
+      notifySuccess(
+        getMcpSettingsLabel("updatedTitle"),
+        getMcpSettingsLabel("statusUpdatedMessage"),
+      );
     } catch (error) {
       notifyError(
-        "更新失败",
-        error instanceof Error ? error.message : "无法更新 MCP Server 状态。",
+        getMcpSettingsLabel("updateFailedTitle"),
+        error instanceof Error ? error.message : getMcpSettingsLabel("statusUpdateFailedFallback"),
       );
     } finally {
       setMcpBusyId(null);
@@ -319,7 +340,7 @@ export function McpSettings() {
   const handleUpdateMcp = async () => {
     if (!editTarget) return;
     if (!editName.trim()) {
-      notifyError("配置错误", "请填写 MCP Server 名称。");
+      notifyError(getMcpSettingsLabel("configErrorTitle"), getMcpSettingsLabel("nameRequired"));
       return;
     }
     let parsedConfig: Record<string, unknown>;
@@ -350,9 +371,12 @@ export function McpSettings() {
       });
       setEditTarget(null);
       await loadServers();
-      notifySuccess("已保存", "MCP Server 已更新。");
+      notifySuccess(getMcpSettingsLabel("savedTitle"), getMcpSettingsLabel("savedMessage"));
     } catch (error) {
-      notifyError("保存失败", error instanceof Error ? error.message : "无法更新 MCP Server。");
+      notifyError(
+        getMcpSettingsLabel("saveFailedTitle"),
+        error instanceof Error ? error.message : getMcpSettingsLabel("saveFailedFallback"),
+      );
     } finally {
       setEditSaving(false);
     }
@@ -390,7 +414,10 @@ export function McpSettings() {
       const existingNames = new Set(mcpServers.map((s) => s.name));
       mergeImportRows(found, existingNames);
     } catch (error) {
-      notifyError("扫描失败", error instanceof Error ? error.message : "无法扫描本地 MCP 配置。");
+      notifyError(
+        getMcpSettingsLabel("scanFailedTitle"),
+        error instanceof Error ? error.message : getMcpSettingsLabel("scanFailedFallback"),
+      );
     } finally {
       setDiscovering(false);
     }
@@ -402,13 +429,16 @@ export function McpSettings() {
       const found = await pickMcpConfigFile();
       if (found === null) return;
       if (found.length === 0) {
-        notifyError("未发现配置", "所选文件中没有可解析的 MCP server。");
+        notifyError(getMcpSettingsLabel("noConfigTitle"), getMcpSettingsLabel("noConfigMessage"));
         return;
       }
       const existingNames = new Set(mcpServers.map((s) => s.name));
       mergeImportRows(found, existingNames);
     } catch (error) {
-      notifyError("读取失败", error instanceof Error ? error.message : "无法读取所选文件。");
+      notifyError(
+        getMcpSettingsLabel("readFailedTitle"),
+        error instanceof Error ? error.message : getMcpSettingsLabel("readFailedFallback"),
+      );
     }
   };
 
@@ -435,7 +465,7 @@ export function McpSettings() {
         return true;
       });
     if (rows.length === 0) {
-      notifyError("未选择", "请至少勾选一个要导入的 MCP server。");
+      notifyError(getMcpSettingsLabel("unselectedTitle"), getMcpSettingsLabel("unselectedMessage"));
       return;
     }
     setImporting(true);
@@ -478,9 +508,19 @@ export function McpSettings() {
     await loadServers();
     setImportOpen(false);
     if (failed.length === 0) {
-      notifySuccess("已导入", `成功导入 ${ok} 个 MCP server。`);
+      notifySuccess(
+        getMcpSettingsLabel("importedTitle"),
+        formatMcpSettingsLabel("importedMessage", { count: ok }),
+      );
     } else {
-      notifyError("部分导入失败", `成功 ${ok} 个，失败 ${failed.length} 个：${failed.join("、")}`);
+      notifyError(
+        getMcpSettingsLabel("partialImportFailedTitle"),
+        formatMcpSettingsLabel("partialImportFailedMessage", {
+          ok,
+          failedCount: failed.length,
+          failedNames: failed.join("、"),
+        }),
+      );
     }
   };
 
@@ -502,8 +542,8 @@ export function McpSettings() {
   return (
     <div className="flex flex-col gap-8">
       <SettingsSection
-        title="高级工具（MCP）"
-        description="MCP 是 Agent 的附加工具层，用于私有数据源、执行器和自定义工作流，不是默认联网能力的前提。"
+        title={getMcpSettingsLabel("pageTitle")}
+        description={getMcpSettingsLabel("pageDescription")}
         action={
           <div className="flex items-center gap-2">
             <Button
@@ -520,18 +560,18 @@ export function McpSettings() {
             </Button>
             {isDesktopRuntime() && (
               <Button size="sm" variant="outline" onClick={() => void openImport()}>
-                <Download size={16} /> 导入
+                <Download size={16} /> {getMcpSettingsLabel("importAction")}
               </Button>
             )}
             <Button size="sm" onClick={() => setMcpModalOpen(true)}>
-              <Plus size={16} /> 添加 MCP
+              <Plus size={16} /> {getMcpSettingsLabel("addAction")}
             </Button>
           </div>
         }
       >
         <SettingsCard divided={false} className="p-4">
           {mcpServers.length === 0 ? (
-            <p className="text-sm text-muted-foreground">暂无 MCP Server 配置。</p>
+            <p className="text-sm text-muted-foreground">{getMcpSettingsLabel("emptyList")}</p>
           ) : (
             <div className="flex flex-col gap-2">
               {mcpServers.map((server) => {
@@ -592,7 +632,7 @@ export function McpSettings() {
                           size="icon"
                           onClick={() => openEdit(server)}
                           disabled={mcpBusyId === server.id}
-                          title="修改"
+                          title={getMcpSettingsLabel("editAction")}
                         >
                           <Pencil size={18} />
                         </Button>
@@ -602,7 +642,7 @@ export function McpSettings() {
                           className="text-destructive"
                           onClick={() => void handleDeleteMcp(server.id)}
                           disabled={mcpBusyId === server.id}
-                          title="删除"
+                          title={getMcpSettingsLabel("deleteAction")}
                         >
                           <Trash2 size={18} />
                         </Button>
@@ -619,24 +659,24 @@ export function McpSettings() {
       <Dialog open={mcpModalOpen} onOpenChange={setMcpModalOpen}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>添加 MCP Server</DialogTitle>
+            <DialogTitle>{getMcpSettingsLabel("createDialogTitle")}</DialogTitle>
             <DialogDescription className="sr-only">
-              填写名称、类型和 JSON 配置，创建一个新的 MCP Server。
+              {getMcpSettingsLabel("createDialogDescription")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4">
             <div className="grid gap-1.5">
-              <Label>名称</Label>
+              <Label>{getMcpSettingsLabel("nameLabel")}</Label>
               <Input
                 value={mcpName}
                 onChange={(event) => setMcpName(event.target.value)}
-                placeholder="例如：my-mcp-server"
+                placeholder={getMcpSettingsLabel("namePlaceholder")}
               />
             </div>
 
             <div className="grid gap-1.5">
-              <Label>配置 JSON</Label>
+              <Label>{getMcpSettingsLabel("configJsonLabel")}</Label>
               <Textarea
                 rows={12}
                 className="font-mono text-sm"
@@ -649,9 +689,11 @@ export function McpSettings() {
 
           <DialogFooter>
             <Button variant="ghost" onClick={() => setMcpModalOpen(false)}>
-              取消
+              {getMcpSettingsLabel("cancelAction")}
             </Button>
-            <Button onClick={() => void handleCreateMcp()}>创建</Button>
+            <Button onClick={() => void handleCreateMcp()}>
+              {getMcpSettingsLabel("createSubmitAction")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -659,20 +701,20 @@ export function McpSettings() {
       <Dialog open={editTarget !== null} onOpenChange={(open) => !open && setEditTarget(null)}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>修改 MCP Server</DialogTitle>
+            <DialogTitle>{getMcpSettingsLabel("editDialogTitle")}</DialogTitle>
             <DialogDescription className="sr-only">
-              修改该 MCP Server 的名称与 JSON 配置。
+              {getMcpSettingsLabel("editDialogDescription")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4">
             <div className="grid gap-1.5">
-              <Label>名称</Label>
+              <Label>{getMcpSettingsLabel("nameLabel")}</Label>
               <Input value={editName} onChange={(event) => setEditName(event.target.value)} />
             </div>
 
             <div className="grid gap-1.5">
-              <Label>配置 JSON</Label>
+              <Label>{getMcpSettingsLabel("configJsonLabel")}</Label>
               <Textarea
                 rows={12}
                 className="font-mono text-sm"
@@ -684,10 +726,10 @@ export function McpSettings() {
 
           <DialogFooter>
             <Button variant="ghost" onClick={() => setEditTarget(null)}>
-              取消
+              {getMcpSettingsLabel("cancelAction")}
             </Button>
             <Button onClick={() => void handleUpdateMcp()} disabled={editSaving}>
-              {editSaving ? "保存中…" : "保存"}
+              {editSaving ? getMcpSettingsLabel("savingAction") : getMcpSettingsLabel("saveAction")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -696,25 +738,30 @@ export function McpSettings() {
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>导入已有 MCP 配置</DialogTitle>
+            <DialogTitle>{getMcpSettingsLabel("importDialogTitle")}</DialogTitle>
             <DialogDescription>
               {discoveredSources.length > 0
-                ? "已扫描本地 AI 工具的 MCP 配置；同一工具合并为一条，仅列出尚未导入的。勾选要导入的 server，或选择配置文件。"
-                : "勾选要导入的 server，或选择一个配置文件导入。"}
+                ? getMcpSettingsLabel("importDialogDescriptionDesktop")
+                : getMcpSettingsLabel("importDialogDescriptionWeb")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="flex items-center justify-between gap-2">
             <Button variant="outline" size="sm" onClick={() => void handlePickFile()}>
-              <FileUp size={16} /> 选择配置文件…
+              <FileUp size={16} /> {getMcpSettingsLabel("pickFileAction")}
             </Button>
             {importRows.length > 0 && (
               <div className="flex items-center gap-2">
                 <span className="text-xs text-muted-foreground">
-                  已选 {selectedRows.size} / {importRows.length}
+                  {formatMcpSettingsLabel("selectedSummary", {
+                    selected: selectedRows.size,
+                    total: importRows.length,
+                  })}
                 </span>
                 <Button variant="ghost" size="sm" onClick={toggleSelectAll}>
-                  {allSelected ? "取消全选" : "全选"}
+                  {allSelected
+                    ? getMcpSettingsLabel("unselectAllAction")
+                    : getMcpSettingsLabel("selectAllAction")}
                 </Button>
               </div>
             )}
@@ -722,10 +769,12 @@ export function McpSettings() {
 
           <ScrollArea className="max-h-[320px] rounded-xl border border-border/50">
             {discovering ? (
-              <p className="p-4 text-sm text-muted-foreground">正在扫描本地配置…</p>
+              <p className="p-4 text-sm text-muted-foreground">
+                {getMcpSettingsLabel("scanningLocalConfigs")}
+              </p>
             ) : importRows.length === 0 ? (
               <p className="p-4 text-sm text-muted-foreground">
-                未发现可导入的 MCP 配置。可点击上方「选择配置文件…」手动导入。
+                {getMcpSettingsLabel("noDiscoverableConfigs")}
               </p>
             ) : (
               <div className="flex flex-col gap-1 p-2">
@@ -775,13 +824,15 @@ export function McpSettings() {
 
           <DialogFooter>
             <Button variant="ghost" onClick={() => setImportOpen(false)}>
-              取消
+              {getMcpSettingsLabel("cancelAction")}
             </Button>
             <Button
               onClick={() => void handleImport()}
               disabled={importing || selectedRows.size === 0}
             >
-              {importing ? "导入中…" : `导入所选（${uniqueSelectedCount}）`}
+              {importing
+                ? getMcpSettingsLabel("importingAction")
+                : formatMcpSettingsLabel("importSelectedAction", { count: uniqueSelectedCount })}
             </Button>
           </DialogFooter>
         </DialogContent>
