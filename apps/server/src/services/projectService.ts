@@ -1,5 +1,5 @@
-import { conversations, projects } from "db";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { conversations, libraryDocuments, projects } from "db";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { generateId } from "../utils";
 import {
@@ -117,9 +117,21 @@ export async function deleteProject(userId: string, projectId: string) {
     await Promise.all(filed.map((row) => planConversationDeletion(userId, row.id)))
   ).filter((plan): plan is ConversationDeletionPlan => plan !== null);
 
+  const libraryDocs = await db
+    .select({ id: libraryDocuments.id })
+    .from(libraryDocuments)
+    .where(and(eq(libraryDocuments.userId, userId), eq(libraryDocuments.projectId, projectId)));
+
   await db.transaction(async (tx) => {
     for (const plan of plans) {
       await applyConversationDeletion(tx, plan);
+    }
+    for (const doc of libraryDocs) {
+      try {
+        await tx.run(sql`DELETE FROM library_chunks_fts WHERE document_id = ${doc.id}`);
+      } catch {
+        // Optional FTS5 table may be absent in minimal test databases.
+      }
     }
     await tx.delete(projects).where(and(eq(projects.userId, userId), eq(projects.id, projectId)));
   });

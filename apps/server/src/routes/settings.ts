@@ -10,6 +10,7 @@ import {
 import { deleteSettingValue, getSettingValues, setSettingValue } from "../services/settingsService";
 import { toolConnectionFingerprint } from "../services/toolConnectionService";
 import { getWelcomeSuggestions } from "../services/welcomeSuggestionService";
+import { requireLoopback } from "../utils/loopback";
 import { requireUser, type UserEnv } from "../utils/requestUser";
 import { isRecord } from "../utils/typeGuards";
 
@@ -25,7 +26,7 @@ function parseKeysQuery(input: string | null | undefined): string[] {
     .filter((k) => k.length > 0);
 }
 
-settings.get("/", async (c) => {
+settings.get("/", requireLoopback, async (c) => {
   const user = c.get("user");
 
   const keys = parseKeysQuery(c.req.query("keys"));
@@ -65,7 +66,7 @@ settings.get("/search-status", async (c) => {
   return c.json(await getSearchSettingsStatus(c.get("user").id));
 });
 
-settings.get("/search-configuration", async (c) => {
+settings.get("/search-configuration", requireLoopback, async (c) => {
   c.header("Cache-Control", "no-store");
   return c.json(await getSearchSettingsConfiguration(c.get("user").id));
 });

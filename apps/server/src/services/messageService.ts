@@ -2826,16 +2826,17 @@ export async function searchMessages(
     return (result.rows as Record<string, unknown>[]).map(mapSearchRow);
   }
 
-  // < 3 chars: LIKE fallback
+  // < 3 chars: LIKE fallback (escape wildcard metacharacters)
+  const escapedLike = trimmed.replace(/[\\%_]/g, "\\$&");
   const result = await client.execute({
     sql: `SELECT m.id as message_id, m.conversation_id, substr(m.content, 1, 200) as snippet,
                  c.title AS conversation_title, m.role, m.created_at
           FROM messages m
           JOIN conversations c ON c.id = m.conversation_id AND c.user_id = ?
-          WHERE m.content LIKE ?
+          WHERE m.content LIKE ? ESCAPE '\\'
           ORDER BY m.created_at DESC
           LIMIT ?`,
-    args: [userId, `%${trimmed}%`, limit],
+    args: [userId, `%${escapedLike}%`, limit],
   });
   return (result.rows as Record<string, unknown>[]).map(mapSearchRow);
 }

@@ -864,6 +864,10 @@ export class OpenAIAdapter implements ProviderAdapter {
           yield raw;
           return streamUsage;
         }
+        const streamError = extractStreamErrorMessage(data);
+        if (streamError) {
+          throw new Error(formatProviderApiError(response.status, streamError));
+        }
         const choice =
           isRecord(data) && Array.isArray(data.choices) && isRecord(data.choices[0])
             ? data.choices[0]
