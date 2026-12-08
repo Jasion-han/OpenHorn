@@ -21,14 +21,17 @@ import {
   imageUnsupportedFormatText,
   partitionImagesByFormat,
 } from "./attachments";
+import { compactClaudeMessages } from "./compaction";
 import { buildHistoryMessages, type HistoryMessage } from "./context";
 import { assertAgentContext, boundAgentHistory } from "./contextPolicy";
 import { executeTool, initialSearchSource } from "./direct";
 import { type AgentEvent, buildUsageEvent, toCount } from "./events";
+import { loadHooksConfig, runPostToolHooks, runPreToolHooks } from "./hooks";
 import { buildIntentContext } from "./intent-context";
 import { applyMcpSearchPolicy } from "./mcp-search-policy";
 import { capMcpTools, connectMcpTools, truncateToolOutput } from "./mcp-tools";
 import { buildSkillsPromptSection, type MaterializedSkill } from "./skills";
+import { runClaudeSubagent } from "./subagent";
 import { buildAgentSystemPrompt, buildReActBehaviorSection } from "./system-prompt";
 
 // ---------------------------------------------------------------------------
@@ -314,6 +317,25 @@ function buildAnthropicTools(opts?: {
         required: ["pattern"],
       },
     },
+    {
+      name: "Subagent",
+      description:
+        "Delegate a read-only workspace exploration or code-search task to an isolated subagent with its own context window. Returns a concise evidence-backed summary.",
+      input_schema: {
+        type: "object",
+        properties: {
+          task: {
+            type: "string",
+            description: "Clear research or codebase inspection question for the subagent.",
+          },
+          context: {
+            type: "string",
+            description: "Optional brief background or constraints from the current task.",
+          },
+        },
+        required: ["task"],
+      },
+    },
   ];
 
   if (opts?.webSearchEnabled === true) {
@@ -567,7 +589,8 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
     return;
   }
   // Messages array for the API loop — grows as the agent interacts.
-  const messages = buildClaudeInitialMessages(history.messages, effectivePrompt, injectable);
+  let messages = buildClaudeInitialMessages(history.messages, effectivePrompt, injectable);
+  const hooksConfig = await loadHooksConfig(input.cwd);
 
   let turnCount = 0;
   let totalPromptTokens = 0;
@@ -576,6 +599,14 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
   try {
     while (turnCount < MAX_TURNS) {
       input.abortController.signal.throwIfAborted();
+      const compacted = await compactClaudeMessages(contextInput, contextParts, messages);
+      if (compacted.compacted) {
+        messages = compacted.messages;
+        input.onEvent({
+          type: "reasoning",
+          content: `[Context compacted: folded ${compacted.droppedCount} earlier messages (${compacted.beforeTokens.toLocaleString()} → ${compacted.afterTokens.toLocaleString()} tokens)]`,
+        });
+      }
       assertAgentContext(contextInput, contextParts, messages);
       // Create a streaming request to the Anthropic Messages API
       const stream = anthropic.messages.stream(
@@ -704,6 +735,32 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
           ...(block.name === "WebSearch" ? { searchSource: initialSearchSource(input) } : {}),
         });
 
+        // --- PreToolUse hooks ---
+        const preHook = await runPreToolHooks({
+          config: hooksConfig,
+          toolName: block.name,
+          toolInput,
+          cwd: input.cwd,
+          signal: input.abortController.signal,
+        });
+        input.abortController.signal.throwIfAborted();
+        if (preHook.blocked) {
+          const denyMsg = preHook.reason || "Blocked by PreToolUse hook";
+          input.onEvent({
+            type: "tool_result",
+            content: denyMsg,
+            toolName: block.name,
+            toolCallId: block.id,
+          });
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: block.id,
+            content: denyMsg,
+            is_error: true,
+          });
+          continue;
+        }
+
         // --- Workspace boundary check for fs tools (Read/Write/Edit) ---
         const fsDeny = await checkSdkFsToolPath(block.name, toolInput, input.cwd, skillRoots);
         input.abortController.signal.throwIfAborted();
@@ -777,7 +834,29 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
         input.abortController.signal.throwIfAborted();
         const mcpTool = mcpToolMap.get(block.name);
         let result: string;
-        if (mcpTool) {
+        if (block.name === "Subagent") {
+          const task = typeof toolInput.task === "string" ? toolInput.task.trim() : "";
+          const subContext = typeof toolInput.context === "string" ? toolInput.context : undefined;
+          if (!task) {
+            result = "Error: task is required for Subagent";
+          } else {
+            const subRes = await runClaudeSubagent({
+              task,
+              context: subContext,
+              cwd: input.cwd,
+              apiKey: input.apiKey,
+              baseUrl: input.baseUrl,
+              model: input.model,
+              maxOutputTokens: policy.maxOutputTokens,
+              readAllowRoots: skillRoots,
+              signal: input.abortController.signal,
+              executeReadOnlyTool: (name, args, cwd, opts) => executeTool(name, args, cwd, opts),
+            });
+            totalPromptTokens += subRes.usage.promptTokens;
+            totalCompletionTokens += subRes.usage.completionTokens;
+            result = subRes.output;
+          }
+        } else if (mcpTool) {
           const mcpResult = await mcpTool.execute(
             block.id,
             toolInput,
@@ -808,6 +887,18 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
           });
         }
         input.abortController.signal.throwIfAborted();
+
+        const postHook = await runPostToolHooks({
+          config: hooksConfig,
+          toolName: block.name,
+          toolInput,
+          toolResult: result,
+          cwd: input.cwd,
+          signal: input.abortController.signal,
+        });
+        if (postHook.additionalContext) {
+          result = `${result}\n\n[Hook note]\n${postHook.additionalContext}`;
+        }
 
         input.onEvent({
           type: "tool_result",

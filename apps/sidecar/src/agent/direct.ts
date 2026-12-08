@@ -74,15 +74,18 @@ import {
   partitionImagesByFormat,
 } from "./attachments";
 import { sanitizeChildEnv } from "./childEnv";
+import { compactDirectMessagesSync } from "./compaction";
 import { buildHistoryMessages, type HistoryMessage } from "./context";
 import { assertAgentContext, boundAgentHistory } from "./contextPolicy";
 import { type AgentEvent, buildUsageEvent, toCount } from "./events";
+import { type HooksConfig, loadHooksConfig, runPostToolHooks, runPreToolHooks } from "./hooks";
 import { buildIntentContext } from "./intent-context";
 import { applyMcpSearchPolicy } from "./mcp-search-policy";
 import { capMcpTools, connectMcpTools, truncateToolOutput } from "./mcp-tools";
 import { fetchPublicPage, readDirectPageBody } from "./public-page-fetch";
 import { runShellCommand } from "./shell";
 import { buildSkillsPromptSection, type MaterializedSkill } from "./skills";
+import { runDirectSubagent } from "./subagent";
 import { buildAgentSystemPrompt, buildReActBehaviorSection } from "./system-prompt";
 
 export type RunDirectAgentInput = {
@@ -180,6 +183,7 @@ export interface ExecuteToolOptions {
    */
   readAllowRoots?: string[];
   checkpoint?: import("../checkpoints").CheckpointSession;
+  hooksConfig?: HooksConfig;
   requestApproval?: (input: {
     toolName: string;
     toolInput: Record<string, unknown>;
@@ -745,8 +749,24 @@ function makeAgentTool<T extends TSchema>(
     description,
     parameters,
     execute: async (_toolCallId, params, signal) => {
+      const toolInput = (params ?? {}) as Record<string, unknown>;
+      if (options?.hooksConfig) {
+        const preHook = await runPreToolHooks({
+          config: options.hooksConfig,
+          toolName: name,
+          toolInput,
+          cwd,
+          signal,
+        });
+        if (preHook.blocked) {
+          return {
+            content: [{ type: "text", text: preHook.reason || "Blocked by PreToolUse hook" }],
+            details: undefined,
+          };
+        }
+      }
       let searchSource: SearchExecutionSource | undefined;
-      const result = await executeTool(name, params as Record<string, unknown>, cwd, {
+      let result = await executeTool(name, toolInput, cwd, {
         ...options,
         signal,
         onSearchSource: (source) => {
@@ -754,6 +774,19 @@ function makeAgentTool<T extends TSchema>(
           options?.onSearchSource?.(source);
         },
       });
+      if (options?.hooksConfig) {
+        const postHook = await runPostToolHooks({
+          config: options.hooksConfig,
+          toolName: name,
+          toolInput,
+          toolResult: result,
+          cwd,
+          signal,
+        });
+        if (postHook.additionalContext) {
+          result = `${result}\n\n[Hook note]\n${postHook.additionalContext}`;
+        }
+      }
       return {
         content: [{ type: "text", text: result }],
         details: searchSource ? { searchSource } : undefined,
@@ -1002,6 +1035,10 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
   const useVisionImages = injectable.length > 0;
   const model = buildModel(input, useVisionImages);
   const checkpoint = input.checkpoint ?? (await createCheckpointSession(input.cwd));
+  const hooksConfig = await loadHooksConfig(input.cwd);
+  const readAllowRoots = (input.skills ?? []).map((skill) => skill.skillDir);
+  let promptTokens = 0;
+  let completionTokens = 0;
   let tools = buildTools(input.cwd, {
     permissionMode: input.permissionMode,
     tavilyApiKey: input.tavilyApiKey,
@@ -1013,8 +1050,69 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
     requestApproval: input.requestApproval,
     webSearchEnabled: input.webSearchEnabled,
     checkpoint,
-    readAllowRoots: (input.skills ?? []).map((skill) => skill.skillDir),
+    readAllowRoots,
+    hooksConfig,
   });
+
+  const subagentTool: AgentTool<TSchema> = {
+    name: "subagent",
+    label: "Subagent",
+    description:
+      "Delegate a read-only workspace exploration or code-search task to an isolated subagent with its own context window. Returns a concise evidence-backed summary.",
+    parameters: Type.Object({
+      task: Type.String({ description: "Clear research or codebase inspection task" }),
+      context: Type.Optional(
+        Type.String({ description: "Optional brief background or constraints" }),
+      ),
+    }),
+    execute: async (_toolCallId, params, signal) => {
+      const toolInput = (params ?? {}) as Record<string, unknown>;
+      const preHook = await runPreToolHooks({
+        config: hooksConfig,
+        toolName: "subagent",
+        toolInput,
+        cwd: input.cwd,
+        signal,
+      });
+      if (preHook.blocked) {
+        return {
+          content: [{ type: "text", text: preHook.reason || "Blocked by PreToolUse hook" }],
+          details: undefined,
+        };
+      }
+      const task = typeof toolInput.task === "string" ? toolInput.task.trim() : "";
+      const subContext = typeof toolInput.context === "string" ? toolInput.context : undefined;
+      if (!task) {
+        return { content: [{ type: "text", text: "Error: task is required" }], details: undefined };
+      }
+      const subRes = await runDirectSubagent({
+        task,
+        context: subContext,
+        cwd: input.cwd,
+        apiKey: input.apiKey,
+        model,
+        readAllowRoots,
+        signal: signal ?? input.abortController.signal,
+        executeReadOnlyTool: (name, args, cwd, opts) => executeTool(name, args, cwd, opts),
+      });
+      promptTokens += subRes.usage.promptTokens;
+      completionTokens += subRes.usage.completionTokens;
+      let output = subRes.output;
+      const postHook = await runPostToolHooks({
+        config: hooksConfig,
+        toolName: "subagent",
+        toolInput,
+        toolResult: output,
+        cwd: input.cwd,
+        signal,
+      });
+      if (postHook.additionalContext) {
+        output = `${output}\n\n[Hook note]\n${postHook.additionalContext}`;
+      }
+      return { content: [{ type: "text", text: output }], details: undefined };
+    },
+  };
+  tools = [...tools, subagentTool];
 
   // Bridge enabled MCP servers into the tool set (best-effort). The Claude SDK
   // path gets MCP natively; here we connect and expose them as agent tools so
@@ -1108,8 +1206,6 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
   // Summed across turns, not read off the last one. An agent loop is many model
   // calls, and pi reports each turn's own counts — reporting only the final turn
   // would bill a ten-step run as a one-step one.
-  let promptTokens = 0;
-  let completionTokens = 0;
   const agent = new Agent({
     initialState: {
       model,
@@ -1118,12 +1214,26 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
       messages: toPiHistoryMessages(history.messages, model),
     },
     streamFn: (activeModel, context, options) => {
-      assertAgentContext(
+      const compacted = compactDirectMessagesSync(
         input,
         { systemPrompt: context.systemPrompt, tools: toolDefinitions },
         context.messages,
       );
-      return streamSimple(activeModel, context, options);
+      const effectiveContext = compacted.compacted
+        ? { ...context, messages: compacted.messages }
+        : context;
+      if (compacted.compacted) {
+        input.onEvent({
+          type: "reasoning",
+          content: `[Context compacted: folded ${compacted.droppedCount} earlier messages (${compacted.beforeTokens.toLocaleString()} → ${compacted.afterTokens.toLocaleString()} tokens)]`,
+        });
+      }
+      assertAgentContext(
+        input,
+        { systemPrompt: effectiveContext.systemPrompt, tools: toolDefinitions },
+        effectiveContext.messages,
+      );
+      return streamSimple(activeModel, effectiveContext, options);
     },
     getApiKey: () => apiKey,
     toolExecution: "parallel",
