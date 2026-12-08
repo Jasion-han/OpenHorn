@@ -216,6 +216,12 @@ const runRef: { current: ActiveSidecarRun | null } = { current: null };
 const controlRef: { current: { stop: () => Promise<void> } | null } = { current: null };
 const checkpointRunIdsRef = { current: new Set<string>() };
 
+export function usePendingSidecarApproval() {
+  const pendingApproval = useAgentRunState((state) => state.pendingApproval);
+  const activeRun = useAgentRunState((state) => state.activeRun);
+  return { pendingApproval, activeRun };
+}
+
 export function useSidecarAgentRun(): SidecarAgentRunApi {
   const {
     activeRun,

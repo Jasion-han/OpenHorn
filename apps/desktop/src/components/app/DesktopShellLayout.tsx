@@ -1,7 +1,9 @@
 import { PanelLeft, PanelRightOpen } from "lucide-react";
 import { useEffect } from "react";
 import { Button, cn } from "ui";
-import { getPreviewLabel, getSidebarLabel } from "../../lib/i18n/agent";
+import { usePendingSidecarApproval } from "../../hooks/useSidecarAgentRun";
+import { agentPanelLabels, getPreviewLabel, getSidebarLabel } from "../../lib/i18n/agent";
+import { useChatStore } from "../../stores/chatStore";
 import { type DesktopActiveView, useDesktopShellStore } from "../../stores/desktopShellStore";
 import { usePreviewPanelStore } from "../../stores/previewPanelStore";
 import { DesktopPreviewPanel } from "../preview/DesktopPreviewPanel";
@@ -18,6 +20,21 @@ export function DesktopShellLayout({
   const nativeScroll = activeView === "settings";
   const sidebarCollapsed = useDesktopShellStore((state) => state.sidebarCollapsed);
   const setSidebarCollapsed = useDesktopShellStore((state) => state.setSidebarCollapsed);
+  const setActiveView = useDesktopShellStore((state) => state.setActiveView);
+  const { pendingApproval, activeRun } = usePendingSidecarApproval();
+  const currentConversationId = useChatStore((state) => state.currentConversation?.id ?? null);
+  const approvalConversationTitle = useChatStore((state) => {
+    const convId = activeRun?.conversationId;
+    if (!convId) return null;
+    return (
+      state.conversations.find((c) => c.id === convId)?.title ??
+      (state.currentConversation?.id === convId ? state.currentConversation.title : null)
+    );
+  });
+  const showGlobalApprovalBanner =
+    Boolean(pendingApproval) &&
+    (activeView !== "chat" ||
+      (Boolean(activeRun?.conversationId) && activeRun?.conversationId !== currentConversationId));
   const previewOpen = usePreviewPanelStore((state) => state.isOpen);
   const previewCollapsed = usePreviewPanelStore((state) => state.collapsed);
   const previewTabCount = usePreviewPanelStore((state) => state.tabs.length);
@@ -91,6 +108,35 @@ export function DesktopShellLayout({
               )}
             </Button>
           </div>
+        )}
+
+        {showGlobalApprovalBanner && pendingApproval && (
+          <output
+            data-testid="global-approval-banner"
+            className="titlebar-no-drag flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="font-medium">{agentPanelLabels.toolApprovalPendingBanner}</span>
+              <code className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-900">
+                {pendingApproval.toolName || "tool"}
+              </code>
+              {approvalConversationTitle ? (
+                <span className="truncate text-amber-900/80">{approvalConversationTitle}</span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView("chat");
+                if (activeRun?.conversationId) {
+                  void useChatStore.getState().selectConversation(activeRun.conversationId);
+                }
+              }}
+              className="shrink-0 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
+            >
+              {agentPanelLabels.toolApprovalJumpAction}
+            </button>
+          </output>
         )}
 
         <div

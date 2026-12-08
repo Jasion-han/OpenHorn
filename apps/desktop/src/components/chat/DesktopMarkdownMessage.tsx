@@ -39,6 +39,10 @@ import styles from "./desktop-markdown.module.css";
 import { HtmlUiBlock } from "./genui/HtmlUiBlock";
 import { LazyGenUiBlock } from "./genui/lazy";
 
+const BASE_REMARK_PLUGINS: NonNullable<
+  React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]
+> = [remarkGfm, remarkBreaks, remarkCjkStrong];
+
 const LANGUAGE_META: Record<string, { label: string; syntax: string; accent: string }> = {
   bash: { label: "Bash", syntax: "bash", accent: "#16a34a" },
   css: { label: "CSS", syntax: "css", accent: "#2563eb" },
@@ -610,19 +614,23 @@ function DesktopMarkdownMessageImpl({
     [isDark],
   );
 
+  const remarkPlugins = useMemo(
+    () =>
+      libraryCitations
+        ? ([
+            remarkGfm,
+            remarkBreaks,
+            remarkCjkStrong,
+            [remarkLibraryCitations, libraryCitations.sources],
+          ] as NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>)
+        : BASE_REMARK_PLUGINS,
+    [libraryCitations],
+  );
+
   return (
     <div className={styles.root}>
       <ReactMarkdown
-        remarkPlugins={
-          libraryCitations
-            ? [
-                remarkGfm,
-                remarkBreaks,
-                remarkCjkStrong,
-                [remarkLibraryCitations, libraryCitations.sources],
-              ]
-            : [remarkGfm, remarkBreaks, remarkCjkStrong]
-        }
+        remarkPlugins={remarkPlugins}
         components={components}
         urlTransform={referenceUrlTransform}
       >

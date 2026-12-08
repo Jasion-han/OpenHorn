@@ -74,8 +74,41 @@ fn inspect(path: &str) -> Result<LocalPathInfo, PathError> {
         size: metadata.len(),
     })
 }
+fn is_protected_path(resolved: &Path) -> bool {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let mut denied: Vec<PathBuf> = vec![
+        PathBuf::from("/etc"),
+        PathBuf::from("/private/etc"),
+        PathBuf::from("/System"),
+        PathBuf::from("/usr"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/sbin"),
+    ];
+    if let Some(h) = home {
+        for sub in [
+            ".ssh",
+            ".aws",
+            ".gnupg",
+            ".kube",
+            ".docker",
+            "Library/Keychains",
+        ] {
+            denied.push(h.join(sub));
+        }
+    }
+    denied.iter().any(|root| {
+        let real_root = fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        resolved == real_root || resolved.starts_with(&real_root)
+    })
+}
+
 fn read(path: &str) -> Result<Vec<u8>, PathError> {
     let resolved = resolve(path)?;
+    if is_protected_path(&resolved) {
+        return Err(PathError::PermissionDenied);
+    }
     let metadata = fs::metadata(&resolved).map_err(io_error)?;
     if !metadata.is_file() {
         return Err(PathError::NotFile);

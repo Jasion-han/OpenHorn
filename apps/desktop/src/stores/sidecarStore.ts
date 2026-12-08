@@ -63,7 +63,10 @@ export interface SidecarState {
    * Returns this call's resolved root, or null on failure/unready. An older
    * store root cannot stand in for a failed resolution of this run's directory.
    */
-  ensureWorkspace: (rootOverride?: string | null) => Promise<string | null>;
+  ensureWorkspace: (
+    rootOverride?: string | null,
+    options?: { persistToStore?: boolean },
+  ) => Promise<string | null>;
   markUnsupported: (reason: string) => void;
   reset: () => void;
 }
@@ -344,7 +347,8 @@ export function createDesktopSidecarStore(options: CreateSidecarStoreOptions) {
         }
       },
 
-      async ensureWorkspace(rootOverride) {
+      async ensureWorkspace(rootOverride, options) {
+        const persistToStore = options?.persistToStore !== false;
         const { client, status } = get();
         const owner = generation;
         const override = rootOverride?.trim() || null;
@@ -366,17 +370,21 @@ export function createDesktopSidecarStore(options: CreateSidecarStoreOptions) {
           try {
             const result = await client.setWorkspace(target);
             if (!ownsClient(owner, client)) return null;
-            set({ workspaceRoot: result.workspaceRoot, lastError: null });
-            if (!override) {
-              try {
-                localStorage.setItem(WORKSPACE_STORAGE_KEY, result.workspaceRoot);
-              } catch {}
+            if (persistToStore) {
+              set({ workspaceRoot: result.workspaceRoot, lastError: null });
+              if (!override) {
+                try {
+                  localStorage.setItem(WORKSPACE_STORAGE_KEY, result.workspaceRoot);
+                } catch {}
+              }
             }
             return result.workspaceRoot;
           } catch (error) {
             // Neither a project nor the default may reuse an older successful
             // root after this resolution failed: each run needs its own result.
-            if (ownsClient(owner, client)) set({ lastError: toErrorMessage(error) });
+            if (persistToStore && ownsClient(owner, client)) {
+              set({ lastError: toErrorMessage(error) });
+            }
             return null;
           }
         }

@@ -43,6 +43,8 @@ export const agentPanelLabels = {
   planApprovalHint: "通过即开始执行；拒绝后任务回到草稿。",
   toolApprovalHeading: "Agent 想要执行以下操作",
   toolApprovalHint: "通过即继续执行；拒绝则当前任务停止。",
+  toolApprovalPendingBanner: "有 Agent 操作正在等待审批",
+  toolApprovalJumpAction: "前往处理",
   planSectionHeading: "执行计划",
   approvalSubmitting: "提交中...",
   approvalSubmitFailed: "提交失败",

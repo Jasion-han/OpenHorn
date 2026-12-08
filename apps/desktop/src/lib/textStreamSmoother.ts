@@ -183,13 +183,22 @@ export function createTextStreamSmoother(opts: {
   let lastPushAt: number | null = null;
   let streamyScore = 0;
   let cancelFrame: null | (() => void) = null;
+  let passthroughRafId: number | null = null;
   let finishing = false;
   let finishPromise: Promise<void> | null = null;
   let resolveFinish: (() => void) | null = null;
 
+  const cancelPassthroughRaf = () => {
+    if (passthroughRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(passthroughRafId);
+    }
+    passthroughRafId = null;
+  };
+
   const stopPump = () => {
     if (cancelFrame) cancelFrame();
     cancelFrame = null;
+    cancelPassthroughRaf();
   };
 
   const resolveIfDone = () => {
@@ -322,9 +331,24 @@ export function createTextStreamSmoother(opts: {
 
     if (mode === "passthrough") {
       targetText += chunk;
-      renderedText = targetText;
-      stopPump();
-      emitRendered();
+      if (cancelFrame) {
+        cancelFrame();
+        cancelFrame = null;
+      }
+      if (typeof requestAnimationFrame === "function") {
+        if (passthroughRafId === null) {
+          passthroughRafId = requestAnimationFrame(() => {
+            passthroughRafId = null;
+            if (renderedText !== targetText) {
+              renderedText = targetText;
+              emitRendered();
+            }
+          });
+        }
+      } else {
+        renderedText = targetText;
+        emitRendered();
+      }
       return;
     }
 
@@ -332,7 +356,10 @@ export function createTextStreamSmoother(opts: {
   };
 
   const finish = async () => {
-    if (mode === "passthrough") return;
+    if (mode === "passthrough") {
+      flushNow();
+      return;
+    }
     if (finishPromise) return finishPromise;
     if (renderedText === targetText) return;
 

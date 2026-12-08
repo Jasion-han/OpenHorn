@@ -482,7 +482,9 @@ async function executeRun(run: ScheduledTaskRun, task: ScheduledTask) {
     }
     let preparedWorkspaceRoot: string | null = null;
     try {
-      preparedWorkspaceRoot = await useSidecarStore.getState().ensureWorkspace(projectRoot);
+      preparedWorkspaceRoot = await useSidecarStore
+        .getState()
+        .ensureWorkspace(projectRoot, { persistToStore: false });
     } catch {
       // A failed preparation cannot reuse a previous turn's workspace.
     }
