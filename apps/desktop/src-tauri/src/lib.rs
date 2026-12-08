@@ -13,6 +13,7 @@ use tauri_plugin_shell::ShellExt;
 mod attachment_preview;
 mod local_path;
 mod preview;
+mod server_lifecycle;
 mod sidecar_lifecycle;
 mod workspace_open;
 
@@ -1006,6 +1007,7 @@ fn skills_set_enabled(app: tauri::AppHandle, name: String, enabled: bool) -> Res
 pub fn run() {
     tauri::Builder::default()
         .manage(SidecarState::default())
+        .manage(server_lifecycle::ManagedServerState::default())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -1016,6 +1018,8 @@ pub fn run() {
                         .build(),
                 )?;
             }
+
+            server_lifecycle::ensure_embedded_server(app.handle());
 
             let url = WebviewUrl::default();
             let builder = WebviewWindowBuilder::new(app, "main", url)
@@ -1052,6 +1056,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 shutdown_sidecar_for_app(window.app_handle());
+                server_lifecycle::shutdown_embedded_server(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1096,6 +1101,7 @@ pub fn run() {
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
                 shutdown_sidecar_for_app(app);
+                server_lifecycle::shutdown_embedded_server(app);
             }
             _ => {}
         });

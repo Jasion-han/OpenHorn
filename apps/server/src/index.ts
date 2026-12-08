@@ -64,6 +64,7 @@ app.use(
 );
 
 app.get("/", (c) => c.json({ message: "OpenHorn API", version: "1.0.0" }));
+app.get("/health", (c) => c.json({ ok: true, version: "1.0.0" }));
 
 app.route("/auth", authRoutes);
 app.route("/channels", channelRoutes);
@@ -86,6 +87,28 @@ app.route("/import", importRoutes);
 
 const port = parseInt(process.env.PORT || "3002", 10);
 const hostname = process.env.HOST || "127.0.0.1";
+
+if (process.env.OPENHORN_PARENT_WATCH?.trim() === "1") {
+  const initialPpid = process.ppid;
+  if (Number.isInteger(initialPpid) && initialPpid > 1) {
+    const watchTimer = setInterval(() => {
+      try {
+        process.kill(initialPpid, 0);
+        if (process.ppid !== initialPpid) {
+          clearInterval(watchTimer);
+          process.exit(0);
+        }
+      } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code === "ESRCH") {
+          clearInterval(watchTimer);
+          process.exit(0);
+        }
+      }
+    }, 2_000);
+    watchTimer.unref?.();
+  }
+}
 
 console.log(`Server running on http://${hostname}:${port}`);
 

@@ -25,6 +25,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/openhorn-sidecar"]
+    "externalBin": ["binaries/openhorn-sidecar", "binaries/openhorn-server"]
   }
 }

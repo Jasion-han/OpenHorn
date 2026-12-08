@@ -9,6 +9,7 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "compile:tauri:host": "bun run scripts/compile-tauri-host.ts",
     "reencrypt": "bun run src/scripts/reencryptChannelKeys.ts"
   },
   "dependencies": {

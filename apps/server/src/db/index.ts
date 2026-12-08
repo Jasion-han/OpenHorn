@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as schema from "db";
@@ -11,6 +13,17 @@ const defaultDbUrl = `file:${defaultDbFilePath}`;
 export const databaseUrl = process.env.DATABASE_URL || defaultDbUrl;
 
 assertIsolatedTestDatabase(databaseUrl, defaultDbFilePath);
+
+if (databaseUrl.startsWith("file:")) {
+  const rawPath = databaseUrl.slice("file:".length).split("?")[0];
+  if (rawPath && rawPath !== ":memory:") {
+    try {
+      mkdirSync(path.dirname(path.resolve(rawPath)), { recursive: true });
+    } catch {
+      /* best-effort directory creation */
+    }
+  }
+}
 
 export const client = createClient({
   url: databaseUrl,
