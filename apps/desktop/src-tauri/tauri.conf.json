@@ -1,13 +1,13 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "OpenHorn",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "identifier": "com.openhorn.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "pnpm dev:ui",
-    "beforeBuildCommand": "pnpm build:ui"
+    "beforeBuildCommand": "pnpm --filter sidecar run compile:tauri:host && pnpm --filter server run compile:tauri:host && pnpm build:ui"
   },
   "app": {
     "windows": [],

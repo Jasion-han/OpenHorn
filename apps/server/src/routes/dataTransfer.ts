@@ -89,7 +89,8 @@ router.get("/export/estimate", async (c) => {
 
 router.post("/export/backup", async (c) => {
   const user = c.get("user");
-  const outputDir = path.join(process.cwd(), "data", "exports");
+  const dataDir = process.env.OPENHORN_DATA_DIR || path.join(process.cwd(), "data");
+  const outputDir = path.join(dataDir, "exports");
 
   try {
     const { filePath, manifest } = await exportBackup(user.id, outputDir);

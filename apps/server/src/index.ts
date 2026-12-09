@@ -63,8 +63,8 @@ app.use(
   }),
 );
 
-app.get("/", (c) => c.json({ message: "OpenHorn API", version: "1.0.0" }));
-app.get("/health", (c) => c.json({ ok: true, version: "1.0.0" }));
+app.get("/", (c) => c.json({ message: "OpenHorn API", version: "2.0.0" }));
+app.get("/health", (c) => c.json({ ok: true, version: "2.0.0" }));
 
 app.route("/auth", authRoutes);
 app.route("/channels", channelRoutes);

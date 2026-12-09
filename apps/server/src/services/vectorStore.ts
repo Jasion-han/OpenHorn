@@ -161,7 +161,8 @@ export function createVectorStore(directory: string) {
   };
 }
 
-const store = createVectorStore(path.join(process.cwd(), "data", "vectors"));
+const defaultDataDir = process.env.OPENHORN_DATA_DIR || path.join(process.cwd(), "data");
+const store = createVectorStore(path.join(defaultDataDir, "vectors"));
 export const {
   addChunks,
   searchChunks,

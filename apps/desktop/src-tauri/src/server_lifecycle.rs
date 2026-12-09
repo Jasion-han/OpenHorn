@@ -16,13 +16,16 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
 
 const DEFAULT_SERVER_PORT: u16 = 3002;
+const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(5);
+const SERVER_READY_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub struct ManagedServerState {
@@ -144,6 +147,7 @@ pub fn ensure_embedded_server(app: &AppHandle) {
     };
 
     let spawned = cmd
+        .current_dir(&server_data_dir)
         .env("HOST", "127.0.0.1")
         .env("PORT", port.to_string())
         .env("NODE_ENV", "production")
@@ -160,21 +164,62 @@ pub fn ensure_embedded_server(app: &AppHandle) {
             if let Ok(mut guard) = state.child.lock() {
                 *guard = Some(child);
             }
+            let exited = Arc::new(AtomicBool::new(false));
+            let exited_watcher = Arc::clone(&exited);
             // Drain stdout/stderr asynchronously so pipes never fill up and stall the child.
             tauri::async_runtime::spawn(async move {
                 use tauri_plugin_shell::process::CommandEvent;
                 while let Some(event) = rx.recv().await {
                     if let CommandEvent::Terminated(payload) = event {
+                        exited_watcher.store(true, Ordering::SeqCst);
                         log::info!("[embedded-server] exited with code {:?}", payload.code);
                         break;
                     }
                 }
             });
-            log::info!("[embedded-server] spawned bundled server on 127.0.0.1:{}", port);
+            let ready = wait_for_port_ready(
+                port,
+                &exited,
+                SERVER_READY_TIMEOUT,
+                SERVER_READY_POLL_INTERVAL,
+            );
+            if ready {
+                log::info!(
+                    "[embedded-server] bundled server ready on 127.0.0.1:{}",
+                    port
+                );
+            } else {
+                log::warn!(
+                    "[embedded-server] bundled server did not become ready on 127.0.0.1:{} within {:?}",
+                    port,
+                    SERVER_READY_TIMEOUT
+                );
+            }
         }
         Err(err) => {
             log::warn!("[embedded-server] failed to spawn bundled server: {}", err);
         }
+    }
+}
+
+/// Polls until `127.0.0.1:<port>` accepts a TCP connection, `exited` becomes
+/// true, or `timeout` elapses. Waiting briefly before the main webview loads
+/// avoids flashing a transient "backend disconnected" banner during cold start.
+fn wait_for_port_ready(
+    port: u16,
+    exited: &AtomicBool,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if is_port_listening(port) {
+            return true;
+        }
+        if exited.load(Ordering::SeqCst) || Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(poll_interval);
     }
 }
 
@@ -184,5 +229,62 @@ pub fn shutdown_embedded_server(app: &AppHandle) {
     let child = state.child.lock().ok().and_then(|mut guard| guard.take());
     if let Some(child) = child {
         let _ = child.kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn load_or_create_secrets_persists_valid_hex_keys() {
+        let dir = std::env::temp_dir().join(format!(
+            "openhorn-server-secrets-test-{}-{}",
+            std::process::id(),
+            random_hex(4)
+        ));
+        let first = load_or_create_secrets(&dir).expect("should create secrets");
+        assert_eq!(first.encryption_key.len(), 64);
+        assert_eq!(first.jwt_secret.len(), 64);
+        assert_ne!(first.encryption_key, first.jwt_secret);
+
+        let second = load_or_create_secrets(&dir).expect("should reload persisted secrets");
+        assert_eq!(second.encryption_key, first.encryption_key);
+        assert_eq!(second.jwt_secret, first.jwt_secret);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = fs::metadata(dir.join("server-secrets.json")).unwrap();
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wait_for_port_ready_detects_listening_socket_and_early_exit() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind ephemeral port");
+        let port = listener.local_addr().unwrap().port();
+        let exited = AtomicBool::new(false);
+
+        assert!(wait_for_port_ready(
+            port,
+            &exited,
+            Duration::from_millis(300),
+            Duration::from_millis(10)
+        ));
+
+        drop(listener);
+        exited.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        assert!(!wait_for_port_ready(
+            port,
+            &exited,
+            Duration::from_secs(2),
+            Duration::from_millis(10)
+        ));
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 }
