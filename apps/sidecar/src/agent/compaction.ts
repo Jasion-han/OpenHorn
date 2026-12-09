@@ -287,6 +287,111 @@ export async function compactClaudeMessages<
   };
 }
 
+function measureToolResultChars(content: unknown): number {
+  if (typeof content === "string") return content.length;
+  if (Array.isArray(content)) {
+    let total = 0;
+    for (const block of content) {
+      if (
+        block &&
+        typeof block === "object" &&
+        (block as { type?: unknown }).type === "text" &&
+        typeof (block as { text?: unknown }).text === "string"
+      ) {
+        total += (block as { text: string }).text.length;
+      }
+    }
+    return total;
+  }
+  return 0;
+}
+
+function trimDirectToolResultsToBudget<
+  T extends { role: string; content: unknown; timestamp?: number; toolName?: string },
+>(
+  parts: Omit<AgentContextParts, "prompt">,
+  messages: readonly T[],
+  targetTokens: number,
+): { messages: T[]; trimmedCount: number } {
+  const currentTokens = estimateTranscriptTokens(parts, messages);
+  if (currentTokens <= targetTokens) {
+    return { messages: [...messages], trimmedCount: 0 };
+  }
+
+  const toolResultIndices: number[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i]?.role === "toolResult") {
+      toolResultIndices.push(i);
+    }
+  }
+  if (toolResultIndices.length === 0) {
+    return { messages: [...messages], trimmedCount: 0 };
+  }
+
+  // Estimate excess tokens and shrink toolResult payloads proportionally (floor 400 chars).
+  const excessTokens = Math.max(0, currentTokens - targetTokens);
+  const totalToolChars = toolResultIndices.reduce(
+    (sum, idx) => sum + measureToolResultChars(messages[idx]?.content),
+    0,
+  );
+  if (totalToolChars <= 0) {
+    return { messages: [...messages], trimmedCount: 0 };
+  }
+  // Rough 2.5 chars/token conservative ratio when cutting excess payload.
+  const targetTotalChars = Math.max(
+    toolResultIndices.length * 400,
+    totalToolChars - Math.ceil(excessTokens * 3.5),
+  );
+  const perResultCap = Math.max(400, Math.floor(targetTotalChars / toolResultIndices.length));
+
+  let trimmedCount = 0;
+  const next = messages.map((msg) => {
+    if (msg.role !== "toolResult") return msg;
+    const content = msg.content;
+    if (typeof content === "string" && content.length > perResultCap) {
+      trimmedCount++;
+      const headLen = Math.floor(perResultCap * 0.7);
+      const tailLen = Math.max(80, perResultCap - headLen);
+      const omitted = content.length - headLen - tailLen;
+      return {
+        ...msg,
+        content: `${content.slice(0, headLen)}\n... [truncated ${omitted} chars to fit context budget] ...\n${content.slice(-tailLen)}`,
+      };
+    }
+    if (Array.isArray(content)) {
+      let modified = false;
+      const newBlocks = content.map((block) => {
+        if (
+          block &&
+          typeof block === "object" &&
+          (block as { type?: unknown }).type === "text" &&
+          typeof (block as { text?: unknown }).text === "string"
+        ) {
+          const text = (block as { text: string }).text;
+          if (text.length > perResultCap) {
+            modified = true;
+            const headLen = Math.floor(perResultCap * 0.7);
+            const tailLen = Math.max(80, perResultCap - headLen);
+            const omitted = text.length - headLen - tailLen;
+            return {
+              ...(block as Record<string, unknown>),
+              text: `${text.slice(0, headLen)}\n... [truncated ${omitted} chars to fit context budget] ...\n${text.slice(-tailLen)}`,
+            };
+          }
+        }
+        return block;
+      });
+      if (modified) {
+        trimmedCount++;
+        return { ...msg, content: newBlocks };
+      }
+    }
+    return msg;
+  });
+
+  return { messages: next, trimmedCount };
+}
+
 export function compactDirectMessagesSync<
   T extends { role: string; content: unknown; timestamp?: number; toolName?: string },
 >(
@@ -310,41 +415,49 @@ export function compactDirectMessagesSync<
     };
   }
 
-  const keepRecent = options?.keepRecent ?? 4;
-  const split = findSafeSplitIndex(messages, keepRecent, false);
-  if (split < 0) {
-    return {
-      compacted: false,
-      messages: [...messages],
-      beforeTokens,
-      afterTokens: beforeTokens,
-      droppedCount: 0,
-    };
+  let candidate: T[] = [...messages];
+  let droppedCount = 0;
+  let summaryText: string | undefined;
+
+  const keepCandidates = [options?.keepRecent ?? 4, 2, 1].filter(
+    (v, i, arr) => v >= 1 && arr.indexOf(v) === i,
+  );
+  for (const keepRecent of keepCandidates) {
+    const split = findSafeSplitIndex(messages, keepRecent, false);
+    if (split > 1) {
+      const head = messages[0];
+      const dropped = messages.slice(1, split);
+      const tail = messages.slice(split);
+      if (dropped.length > 0) {
+        const nextSummary = buildDeterministicSummary(dropped);
+        const summaryMessage = {
+          role: "user",
+          content: nextSummary,
+          timestamp: Date.now(),
+        } as unknown as T;
+        const nextCandidate = [head, summaryMessage, ...tail];
+        if (estimateTranscriptTokens(parts, nextCandidate) < beforeTokens) {
+          candidate = nextCandidate;
+          droppedCount = dropped.length;
+          summaryText = nextSummary;
+          if (estimateTranscriptTokens(parts, candidate) <= triggerTokens) {
+            break;
+          }
+        }
+      }
+    }
   }
 
-  const head = messages[0];
-  const dropped = messages.slice(1, split);
-  const tail = messages.slice(split);
-  if (dropped.length === 0) {
-    return {
-      compacted: false,
-      messages: [...messages],
-      beforeTokens,
-      afterTokens: beforeTokens,
-      droppedCount: 0,
-    };
+  // If remaining recent toolResult payloads still exceed the context budget
+  // (e.g., several large parallel file reads in the latest turn), trim those
+  // toolResult blocks while preserving toolCall/toolResult pairing.
+  const trimmed = trimDirectToolResultsToBudget(parts, candidate, triggerTokens);
+  if (trimmed.trimmedCount > 0) {
+    candidate = trimmed.messages;
+    droppedCount += trimmed.trimmedCount;
   }
 
-  const summaryText = buildDeterministicSummary(dropped);
-  const summaryMessage = {
-    role: "user",
-    content: summaryText,
-    timestamp: Date.now(),
-  } as unknown as T;
-
-  const compactedMessages = [head, summaryMessage, ...tail];
-  const afterTokens = estimateTranscriptTokens(parts, compactedMessages);
-
+  const afterTokens = estimateTranscriptTokens(parts, candidate);
   if (afterTokens >= beforeTokens) {
     return {
       compacted: false,
@@ -357,10 +470,10 @@ export function compactDirectMessagesSync<
 
   return {
     compacted: true,
-    messages: compactedMessages,
+    messages: candidate,
     beforeTokens,
     afterTokens,
-    droppedCount: dropped.length,
+    droppedCount,
     summaryText,
   };
 }

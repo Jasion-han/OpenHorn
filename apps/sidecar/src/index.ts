@@ -115,6 +115,10 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:5173",
   "http://127.0.0.1:5173",
 ]);
+const EXTRA_DEV_ORIGIN = getEnv("OPENHORN_DEV_ORIGIN");
+if (EXTRA_DEV_ORIGIN && /^http:\/\/(localhost|127\.0\.0\.1):[0-9]{2,5}$/.test(EXTRA_DEV_ORIGIN)) {
+  ALLOWED_ORIGINS.add(EXTRA_DEV_ORIGIN);
+}
 
 // Allow 2 concurrent connections: one for the desktop webview and one
 // for diagnostic tooling (E2E smoke tests, developer CLI, etc.). The

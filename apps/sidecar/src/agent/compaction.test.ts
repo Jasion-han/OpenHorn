@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { compactClaudeMessages, compactDirectMessages } from "./compaction";
+import {
+  compactClaudeMessages,
+  compactDirectMessages,
+  compactDirectMessagesSync,
+} from "./compaction";
 
 describe("context compaction", () => {
   test("does not compact when transcript is well below the context window", async () => {
@@ -130,5 +134,50 @@ describe("context compaction", () => {
 
     expect(result.compacted).toBe(true);
     expect(String(result.messages[0].content)).toContain("<compacted_context");
+  });
+
+  test("trims oversized parallel direct toolResult payloads when no earlier turns exist to fold", () => {
+    const huge = "x".repeat(14_000);
+    const messages = [
+      { role: "user", content: "Read three large files", timestamp: 1 },
+      {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "t1", name: "read_file", arguments: { path: "a.txt" } },
+          { type: "toolCall", id: "t2", name: "read_file", arguments: { path: "b.txt" } },
+          { type: "toolCall", id: "t3", name: "read_file", arguments: { path: "c.txt" } },
+        ],
+        timestamp: 2,
+      },
+      {
+        role: "toolResult",
+        toolName: "read_file",
+        content: [{ type: "text", text: huge }],
+        timestamp: 3,
+      },
+      {
+        role: "toolResult",
+        toolName: "read_file",
+        content: [{ type: "text", text: huge }],
+        timestamp: 4,
+      },
+      {
+        role: "toolResult",
+        toolName: "read_file",
+        content: [{ type: "text", text: huge }],
+        timestamp: 5,
+      },
+    ];
+
+    const result = compactDirectMessagesSync(
+      { model: "gpt-5.4-nano", contextWindow: 10_000 },
+      {},
+      messages,
+    );
+
+    expect(result.compacted).toBe(true);
+    expect(result.afterTokens).toBeLessThan(result.beforeTokens);
+    expect(result.messages).toHaveLength(5);
+    expect(JSON.stringify(result.messages[2].content)).toContain("truncated");
   });
 });

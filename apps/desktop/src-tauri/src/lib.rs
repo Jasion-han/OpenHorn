@@ -108,13 +108,22 @@ fn start_sidecar_internal<R: tauri::Runtime>(
             permit,
             token,
             || {
-                app.shell()
+                let mut sidecar_cmd = app
+                    .shell()
                     .sidecar("openhorn-sidecar")
                     .map_err(|error| format!("spawn failed: {error}"))?
                     .env("OPENHORN_HANDSHAKE_TOKEN", &spawn_token)
                     .env("OPENHORN_HOST", "127.0.0.1")
                     .env("OPENHORN_PORT", "0")
-                    .env("OPENHORN_PARENT_WATCH", "1")
+                    .env("OPENHORN_PARENT_WATCH", "1");
+                #[cfg(debug_assertions)]
+                if let Some(dev_url) = app.config().build.dev_url.as_ref() {
+                    let origin = dev_url.origin().ascii_serialization();
+                    if !origin.is_empty() && origin != "null" {
+                        sidecar_cmd = sidecar_cmd.env("OPENHORN_DEV_ORIGIN", origin);
+                    }
+                }
+                sidecar_cmd
                     .spawn()
                     .map(|(events, child)| (child, events))
                     .map_err(|error| format!("spawn failed: {error}"))
