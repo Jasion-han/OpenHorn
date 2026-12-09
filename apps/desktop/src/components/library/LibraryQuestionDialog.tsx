@@ -21,8 +21,8 @@ import { getGlobalDefaultChannel } from "../../lib/defaultChannel";
 import { formatLibraryLabel as format, getLibraryLabel as label } from "../../lib/i18n/agent";
 import { useChatStore } from "../../stores/chatStore";
 import { useLibraryDraftStore } from "../../stores/libraryDraftStore";
-import { DiscardChangesNotice } from "../workbench/DiscardChangesNotice";
-import { reviewSelectClass } from "../workbench/reviews/ReviewImportDialog";
+import { DiscardChangesNotice } from "../common/DiscardChangesNotice";
+import { reviewSelectClass } from "../common/formStyles";
 import { formatLibraryLocation } from "./LibrarySourceLocation";
 
 export interface LibraryQuestionSelection {

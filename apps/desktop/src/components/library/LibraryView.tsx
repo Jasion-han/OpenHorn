@@ -49,7 +49,7 @@ import { useDesktopShellStore } from "../../stores/desktopShellStore";
 import { useLibraryDraftStore } from "../../stores/libraryDraftStore";
 import { type LibraryBrowsePosition, useLibraryStore } from "../../stores/libraryStore";
 import { useProjectStore } from "../../stores/projectStore";
-import { reviewSelectClass } from "../workbench/reviews/ReviewImportDialog";
+import { reviewSelectClass } from "../common/formStyles";
 import {
   type LibraryFolderAction,
   LibraryFolderDialog,

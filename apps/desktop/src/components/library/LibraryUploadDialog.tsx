@@ -14,7 +14,7 @@ import {
 } from "ui";
 import { formatLibraryLabel as format, getLibraryLabel as label } from "../../lib/i18n/agent";
 import { useLibraryDraftStore } from "../../stores/libraryDraftStore";
-import { DiscardChangesNotice } from "../workbench/DiscardChangesNotice";
+import { DiscardChangesNotice } from "../common/DiscardChangesNotice";
 import { LibraryFolderPicker } from "./LibraryFolderControls";
 
 const noFiles: File[] = [];

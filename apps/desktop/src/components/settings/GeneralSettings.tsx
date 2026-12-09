@@ -25,7 +25,7 @@ import { BACKEND_UP_EVENT } from "../../stores/backendStatusStore";
 import { editorNameFromAppPath, useExternalEditorStore } from "../../stores/externalEditorStore";
 import { useGeneralSettingsStore } from "../../stores/generalSettingsStore";
 import { useGenUiStore } from "../../stores/genUiStore";
-import { DiscardChangesDialog } from "../workbench/DiscardChangesDialog";
+import { DiscardChangesDialog } from "../common/DiscardChangesDialog";
 
 // Radix Select forbids empty-string values, so the non-editor rows use sentinels.
 const EDITOR_UNSET = "__unset";
