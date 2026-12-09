@@ -382,17 +382,18 @@ export function DesktopLeftSidebar() {
   }, [loadRuns, loadTasks]);
 
   // ⌘N / Ctrl+N — the shortcut advertised next to the new-conversation button.
+  const createConvRef = useRef<() => void>(() => {});
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "n" || !(event.metaKey || event.ctrlKey) || event.shiftKey) {
         return;
       }
       event.preventDefault();
-      handleCreateConversation();
+      createConvRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, []);
 
   // Debounced full-text search via backend FTS5 API. When the query is empty,
   // searchResults is set to null so the sidebar falls back to the normal
@@ -454,6 +455,7 @@ export function DesktopLeftSidebar() {
     startNewConversation();
     setActiveView("chat");
   };
+  createConvRef.current = handleCreateConversation;
 
   const handleDeleteConversation = async (conversation: Conversation) => {
     try {

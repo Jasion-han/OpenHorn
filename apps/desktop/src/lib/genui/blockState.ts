@@ -135,26 +135,40 @@ function isQuotaError(error: unknown): boolean {
   );
 }
 
+const persistedSizeCache = new WeakMap<BlockStateStorage, Map<string, number>>();
+
+function sizeCacheFor(storage: BlockStateStorage): Map<string, number> {
+  let map = persistedSizeCache.get(storage);
+  if (!map) {
+    map = new Map<string, number>();
+    persistedSizeCache.set(storage, map);
+  }
+  return map;
+}
+
 /** Evict before writing, and retry against the browser's real shared quota. */
 function persist(storage: BlockStateStorage, key: string, entry: Snapshot): boolean {
   try {
     const previousIndex = readIndex(storage);
     const retained = previousIndex.filter((name) => name !== key);
-    const sizes = new Map<string, number>();
-    let bytes = byteSize(PREFIX + key) + entry.bytes;
+    const sizes = sizeCacheFor(storage);
+    const entryTotalBytes = byteSize(PREFIX + key) + entry.bytes;
+    let bytes = entryTotalBytes;
     for (const name of retained) {
-      const raw = storage.getItem(PREFIX + name);
-      const size = raw === null ? 0 : byteSize(PREFIX + name) + byteSize(raw);
-      sizes.set(name, size);
+      let size = sizes.get(name);
+      if (size === undefined) {
+        const raw = storage.getItem(PREFIX + name);
+        size = raw === null ? 0 : byteSize(PREFIX + name) + byteSize(raw);
+        sizes.set(name, size);
+      }
       bytes += size;
     }
     const evict = (): boolean => {
       const victim = retained.shift();
       if (victim === undefined) return false;
       storage.removeItem(PREFIX + victim);
-      // Disk quota is independent of the memory budget. A mounted block can
-      // have a newer snapshot here while its own persistence is debounced.
       bytes -= sizes.get(victim) ?? 0;
+      sizes.delete(victim);
       return true;
     };
     while (retained.length + 1 > MAX_ENTRIES || bytes > MAX_TOTAL_BYTES) {
@@ -163,6 +177,7 @@ function persist(storage: BlockStateStorage, key: string, entry: Snapshot): bool
     for (;;) {
       try {
         storage.setItem(PREFIX + key, entry.raw);
+        sizes.set(key, entryTotalBytes);
         break;
       } catch (error) {
         if (!isQuotaError(error) || !evict()) return false;
@@ -175,7 +190,10 @@ function persist(storage: BlockStateStorage, key: string, entry: Snapshot): bool
       } catch (error) {
         if (isQuotaError(error) && evict()) continue;
         // A new payload without an index entry would never be evicted again.
-        if (!previousIndex.includes(key)) storage.removeItem(PREFIX + key);
+        if (!previousIndex.includes(key)) {
+          storage.removeItem(PREFIX + key);
+          sizes.delete(key);
+        }
         return false;
       }
     }

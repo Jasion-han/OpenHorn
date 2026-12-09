@@ -1,6 +1,6 @@
 import type { ComponentPropsWithoutRef, CSSProperties } from "react";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark, oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
+import { SyntaxHighlighter } from "../../lib/prismLight";
 import styles from "./desktop-markdown.module.css";
 
 export function DesktopSyntaxHighlighter({

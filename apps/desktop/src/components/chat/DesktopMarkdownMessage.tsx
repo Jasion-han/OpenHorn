@@ -218,6 +218,7 @@ type CodeBlockProps = {
   label: string;
   lineCount: number;
   isDark: boolean;
+  streaming?: boolean;
   codeProps: React.ComponentPropsWithoutRef<"code">;
 };
 
@@ -229,26 +230,24 @@ function CodeBlockImpl({
   label,
   lineCount,
   isDark,
+  streaming = false,
   codeProps,
 }: CodeBlockProps) {
   const showLineNumbers = lineCount > 1;
-  // Cached small blocks highlight immediately; the first renderer load and large blocks render
-  // the lightweight plain-text placeholder first and schedule the heavy Prism
-  // tokenize for the next idle slice via startTransition. The props that decide
-  // this (codeString/lineCount) are stable for a given block, so the lazy
-  // initializer runs once and switching isDark never resets a highlighted block.
-  const [highlighted, setHighlighted] = useState(() =>
-    shouldHighlightEagerly(codeString, lineCount),
+  // Never run synchronous Prism highlighting while a code fence is actively
+  // streaming: doing so re-tokenizes the entire growing block on every tick
+  // (O(L^2) main-thread work). Once streaming ends (or the fence moves into a
+  // finalized prefix block), schedule highlighting during an idle slice.
+  const [highlighted, setHighlighted] = useState(
+    () => !streaming && shouldHighlightEagerly(codeString, lineCount),
   );
 
   useEffect(() => {
-    // Eager blocks are already highlighted from the first frame — nothing to
-    // schedule, so skip the idle work entirely.
-    if (highlighted) return;
+    if (streaming || highlighted) return;
     return scheduleIdle(() => {
       startTransition(() => setHighlighted(true));
     });
-  }, [highlighted]);
+  }, [streaming, highlighted]);
 
   const placeholder = (
     <div className={styles.codeScroll} style={CODE_CUSTOM_STYLE}>
@@ -285,7 +284,7 @@ function CodeBlockImpl({
         </div>
         <CopyButton code={codeString} />
       </div>
-      {highlighted ? (
+      {!streaming && highlighted ? (
         <DeferredSyntaxCode
           codeString={codeString}
           className={className}
@@ -311,7 +310,87 @@ const CodeBlock = memo(
     prev.codeString === next.codeString &&
     prev.className === next.className &&
     prev.language === next.language &&
-    prev.isDark === next.isDark,
+    prev.isDark === next.isDark &&
+    prev.streaming === next.streaming,
+);
+
+/**
+ * Splits a streaming Markdown document into finalized top-level blocks and the
+ * currently streaming tail so completed paragraphs and closed code fences are
+ * never re-parsed on every incoming token (turning O(N^2) streaming work into
+ * O(1) per finalized block).
+ */
+function splitStreamingMarkdownBlocks(source: string): {
+  prefixBlocks: Array<{ id: string; text: string }>;
+  tail: string;
+} {
+  const lines = source.split("\n");
+  const blocks: Array<{ id: string; text: string }> = [];
+  let current: string[] = [];
+  let openFenceChar: "`" | "~" | null = null;
+  let openFenceLen = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trimStart();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const ch = marker[0] as "`" | "~";
+      if (!openFenceChar) {
+        openFenceChar = ch;
+        openFenceLen = marker.length;
+      } else if (
+        ch === openFenceChar &&
+        marker.length >= openFenceLen &&
+        trimmed.slice(marker.length).trim() === ""
+      ) {
+        openFenceChar = null;
+        openFenceLen = 0;
+      }
+    }
+
+    current.push(line);
+
+    // Split on a blank line outside fenced code blocks when more content follows.
+    if (!openFenceChar && trimmed === "" && i < lines.length - 1) {
+      const blockText = current.join("\n").trimEnd();
+      if (blockText.length > 0) {
+        blocks.push({ id: `blk-${blocks.length}-${blockText.length}`, text: blockText });
+        current = [];
+      }
+    }
+  }
+
+  const tail = current.join("\n");
+  if (blocks.length === 0) return { prefixBlocks: [], tail: source };
+  return { prefixBlocks: blocks, tail };
+}
+
+const MemoMarkdownBlock = memo(
+  function MemoMarkdownBlockImpl({
+    block,
+    remarkPlugins,
+    components,
+  }: {
+    block: string;
+    remarkPlugins: NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>;
+    components: React.ComponentProps<typeof ReactMarkdown>["components"];
+  }) {
+    return (
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        components={components}
+        urlTransform={referenceUrlTransform}
+      >
+        {block}
+      </ReactMarkdown>
+    );
+  },
+  (prev, next) =>
+    prev.block === next.block &&
+    prev.remarkPlugins === next.remarkPlugins &&
+    prev.components === next.components,
 );
 
 type DesktopMarkdownMessageProps = {
@@ -580,6 +659,10 @@ function DesktopMarkdownMessageImpl({
           );
         }
         if (isBlock) {
+          const position = (node as { position?: HastPosition } | undefined)?.position;
+          const state = genUiRef.current;
+          const blockStreaming =
+            state.openTail && (position?.end?.offset ?? state.length) >= state.length;
           const lineCount = codeString.split("\n").length;
           return (
             <CodeBlock
@@ -590,6 +673,7 @@ function DesktopMarkdownMessageImpl({
               label={langMeta.label}
               lineCount={lineCount}
               isDark={isDark}
+              streaming={blockStreaming}
               codeProps={props}
             />
           );
@@ -627,15 +711,50 @@ function DesktopMarkdownMessageImpl({
     [libraryCitations],
   );
 
+  const streamingSplit = useMemo(() => {
+    if (
+      !streaming ||
+      normalized.length <= 400 ||
+      libraryCitations ||
+      /```(?:openui|html-ui)\b/i.test(normalized)
+    ) {
+      return null;
+    }
+    const split = splitStreamingMarkdownBlocks(normalized);
+    return split.prefixBlocks.length > 0 ? split : null;
+  }, [streaming, normalized, libraryCitations]);
+
   return (
     <div className={styles.root}>
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        components={components}
-        urlTransform={referenceUrlTransform}
-      >
-        {normalized}
-      </ReactMarkdown>
+      {streamingSplit ? (
+        <>
+          {streamingSplit.prefixBlocks.map((item) => (
+            <MemoMarkdownBlock
+              key={item.id}
+              block={item.text}
+              remarkPlugins={remarkPlugins}
+              components={components}
+            />
+          ))}
+          {streamingSplit.tail ? (
+            <ReactMarkdown
+              remarkPlugins={remarkPlugins}
+              components={components}
+              urlTransform={referenceUrlTransform}
+            >
+              {streamingSplit.tail}
+            </ReactMarkdown>
+          ) : null}
+        </>
+      ) : (
+        <ReactMarkdown
+          remarkPlugins={remarkPlugins}
+          components={components}
+          urlTransform={referenceUrlTransform}
+        >
+          {normalized}
+        </ReactMarkdown>
+      )}
     </div>
   );
 }

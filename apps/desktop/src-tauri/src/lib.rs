@@ -517,7 +517,13 @@ fn config_signature(server_type: &str, name: &str, config: &serde_json::Value) -
 /// platform it was found in (CC Switch first, then Claude Code, …). Dedup is by
 /// tool signature. Missing/unreadable sources are skipped.
 #[tauri::command]
-fn mcp_discover_configs(app: tauri::AppHandle) -> Vec<DiscoveredServer> {
+async fn mcp_discover_configs(app: tauri::AppHandle) -> Vec<DiscoveredServer> {
+    tauri::async_runtime::spawn_blocking(move || mcp_discover_configs_sync(&app))
+        .await
+        .unwrap_or_default()
+}
+
+fn mcp_discover_configs_sync(app: &tauri::AppHandle) -> Vec<DiscoveredServer> {
     let mut all: Vec<DiscoveredServer> = Vec::new();
     let home = app.path().home_dir().ok();
     let config = app.path().config_dir().ok();
@@ -797,7 +803,13 @@ fn scan_skills_dir(dir: &std::path::Path, client: &str, out: &mut Vec<Discovered
 /// listing every platform it was found in. Dedup is by the SKILL.md canonical
 /// path (resolving the symlink fan-out cc-switch creates).
 #[tauri::command]
-fn skills_discover(app: tauri::AppHandle) -> Vec<DiscoveredSkill> {
+async fn skills_discover(app: tauri::AppHandle) -> Vec<DiscoveredSkill> {
+    tauri::async_runtime::spawn_blocking(move || skills_discover_sync(&app))
+        .await
+        .unwrap_or_default()
+}
+
+fn skills_discover_sync(app: &tauri::AppHandle) -> Vec<DiscoveredSkill> {
     let mut all: Vec<DiscoveredSkill> = Vec::new();
     let home = app.path().home_dir().ok();
 
@@ -854,16 +866,28 @@ fn skills_discover(app: tauri::AppHandle) -> Vec<DiscoveredSkill> {
 /// top-level SKILL.md). Text decodes as UTF-8; non-UTF-8 is stored base64 and
 /// flagged binary. Hidden entries (`.git`, …) and symlinks escaping the root are
 /// skipped.
+const MAX_SKILL_FILES: usize = 200;
+const MAX_SKILL_TOTAL_BYTES: usize = 10 * 1024 * 1024;
+const MAX_SKILL_DEPTH: usize = 8;
+
 fn collect_skill_files(
     root: &std::path::Path,
     dir: &std::path::Path,
     out: &mut Vec<ImportedSkillFile>,
+    depth: usize,
+    total_bytes: &mut usize,
 ) {
+    if depth > MAX_SKILL_DEPTH || out.len() >= MAX_SKILL_FILES || *total_bytes >= MAX_SKILL_TOTAL_BYTES {
+        return;
+    }
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,
     };
     for entry in entries.flatten() {
+        if out.len() >= MAX_SKILL_FILES || *total_bytes >= MAX_SKILL_TOTAL_BYTES {
+            break;
+        }
         let path = entry.path();
         let file_name = match path.file_name().and_then(|n| n.to_str()) {
             Some(n) => n.to_string(),
@@ -884,7 +908,7 @@ fn collect_skill_files(
                     continue;
                 }
             }
-            collect_skill_files(root, &path, out);
+            collect_skill_files(root, &path, out, depth + 1, total_bytes);
         } else if meta.is_file() {
             let rel = match path.strip_prefix(root) {
                 Ok(r) => r.to_string_lossy().replace('\\', "/"),
@@ -893,10 +917,15 @@ fn collect_skill_files(
             if rel == "SKILL.md" {
                 continue;
             }
+            let file_len = meta.len() as usize;
+            if file_len == 0 || *total_bytes + file_len > MAX_SKILL_TOTAL_BYTES {
+                continue;
+            }
             let bytes = match fs::read(&path) {
                 Ok(b) => b,
                 Err(_) => continue,
             };
+            *total_bytes += bytes.len();
             match String::from_utf8(bytes) {
                 Ok(text) => out.push(ImportedSkillFile {
                     path: rel,
@@ -921,8 +950,14 @@ fn collect_skill_files(
 /// name/description/body, sibling files become resources. Errors when SKILL.md
 /// is missing.
 #[tauri::command]
-fn skill_read_dir(path: String) -> Result<ImportedSkill, String> {
-    let root = PathBuf::from(&path);
+async fn skill_read_dir(path: String) -> Result<ImportedSkill, String> {
+    tauri::async_runtime::spawn_blocking(move || skill_read_dir_sync(&path))
+        .await
+        .map_err(|e| format!("failed to read skill directory: {e}"))?
+}
+
+fn skill_read_dir_sync(path: &str) -> Result<ImportedSkill, String> {
+    let root = PathBuf::from(path);
     let text = fs::read_to_string(root.join("SKILL.md"))
         .map_err(|_| "所选文件夹不是有效的技能（缺少 SKILL.md）".to_string())?;
     let (fm_name, description, body) = parse_skill_md(&text);
@@ -933,7 +968,8 @@ fn skill_read_dir(path: String) -> Result<ImportedSkill, String> {
             .to_string()
     });
     let mut files: Vec<ImportedSkillFile> = Vec::new();
-    collect_skill_files(&root, &root, &mut files);
+    let mut total_bytes = 0usize;
+    collect_skill_files(&root, &root, &mut files, 0, &mut total_bytes);
     Ok(ImportedSkill {
         name,
         description: description.unwrap_or_default(),
@@ -957,7 +993,7 @@ async fn skill_pick_folder(app: tauri::AppHandle) -> Result<Option<ImportedSkill
     let Some(path) = picked else {
         return Ok(None);
     };
-    let imported = skill_read_dir(path)?;
+    let imported = skill_read_dir(path).await?;
     Ok(Some(imported))
 }
 
@@ -1028,8 +1064,6 @@ pub fn run() {
                 )?;
             }
 
-            server_lifecycle::ensure_embedded_server(app.handle());
-
             let url = WebviewUrl::default();
             let builder = WebviewWindowBuilder::new(app, "main", url)
                 .title("OpenHorn")
@@ -1056,6 +1090,13 @@ pub fn run() {
             builder
                 .on_navigation(move |url| main_window_allows_navigation(url, dev_origin.as_ref()))
                 .build()?;
+
+            // Spawn embedded server off the main setup thread so the window opens
+            // immediately without blocking 1-5s on cold start.
+            let embedded_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                server_lifecycle::ensure_embedded_server(&embedded_handle);
+            });
 
             Ok(())
         })

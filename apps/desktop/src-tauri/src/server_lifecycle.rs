@@ -170,10 +170,20 @@ pub fn ensure_embedded_server(app: &AppHandle) {
             tauri::async_runtime::spawn(async move {
                 use tauri_plugin_shell::process::CommandEvent;
                 while let Some(event) = rx.recv().await {
-                    if let CommandEvent::Terminated(payload) = event {
-                        exited_watcher.store(true, Ordering::SeqCst);
-                        log::info!("[embedded-server] exited with code {:?}", payload.code);
-                        break;
+                    match event {
+                        CommandEvent::Stderr(line) => {
+                            let msg = String::from_utf8_lossy(&line);
+                            let trimmed = msg.trim();
+                            if !trimmed.is_empty() {
+                                log::warn!("[embedded-server][stderr] {}", trimmed);
+                            }
+                        }
+                        CommandEvent::Terminated(payload) => {
+                            exited_watcher.store(true, Ordering::SeqCst);
+                            log::info!("[embedded-server] exited with code {:?}", payload.code);
+                            break;
+                        }
+                        _ => {}
                     }
                 }
             });

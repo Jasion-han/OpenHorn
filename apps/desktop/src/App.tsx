@@ -1,13 +1,8 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Toaster, TooltipProvider } from "ui";
 import { DesktopShellLayout } from "./components/app/DesktopShellLayout";
 import { DesktopChatArea } from "./components/chat/DesktopChatArea";
-import { LibraryView } from "./components/library/LibraryView";
-import { ScheduledTasksView } from "./components/scheduled-tasks/ScheduledTasksView";
-import { SettingsView } from "./components/settings/SettingsView";
 import { ThemeListener } from "./components/theme/ThemeListener";
-import { ArtifactSaveDialog } from "./components/workbench/ArtifactSaveDialog";
-import { WorkbenchView } from "./components/workbench/WorkbenchView";
 import { useRefreshOnFocus } from "./hooks/useRefreshOnFocus";
 import { startBackgroundTaskRunner } from "./lib/backgroundTaskRunner";
 import { startServerConnection } from "./lib/serverState";
@@ -16,6 +11,26 @@ import { useAuthStore } from "./stores/authStore";
 import { useDesktopShellStore } from "./stores/desktopShellStore";
 import { useSidecarStore } from "./stores/sidecarStore";
 import { useWorkbenchStore } from "./stores/workbenchStore";
+
+const LibraryView = lazy(() =>
+  import("./components/library/LibraryView").then((m) => ({ default: m.LibraryView })),
+);
+const ScheduledTasksView = lazy(() =>
+  import("./components/scheduled-tasks/ScheduledTasksView").then((m) => ({
+    default: m.ScheduledTasksView,
+  })),
+);
+const SettingsView = lazy(() =>
+  import("./components/settings/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
+const WorkbenchView = lazy(() =>
+  import("./components/workbench/WorkbenchView").then((m) => ({ default: m.WorkbenchView })),
+);
+const ArtifactSaveDialog = lazy(() =>
+  import("./components/workbench/ArtifactSaveDialog").then((m) => ({
+    default: m.ArtifactSaveDialog,
+  })),
+);
 
 export function App() {
   const activeView = useDesktopShellStore((state) => state.activeView);
@@ -95,23 +110,31 @@ export function App() {
       <ThemeListener />
       <Toaster />
       <DesktopShellLayout activeView={activeView}>
-        {activeView === "library" ? (
-          <LibraryView />
-        ) : activeView === "workbench" ? (
-          <WorkbenchView />
-        ) : activeView === "settings" ? (
-          <SettingsView />
-        ) : activeView === "scheduled-tasks" ? (
-          <ScheduledTasksView />
-        ) : (
+        {activeView === "chat" ? (
           <DesktopChatArea />
+        ) : (
+          <Suspense fallback={null}>
+            {activeView === "library" ? (
+              <LibraryView />
+            ) : activeView === "workbench" ? (
+              <WorkbenchView />
+            ) : activeView === "settings" ? (
+              <SettingsView />
+            ) : (
+              <ScheduledTasksView />
+            )}
+          </Suspense>
         )}
       </DesktopShellLayout>
-      <ArtifactSaveDialog
-        messageId={artifactMessageId}
-        onClose={() => useWorkbenchStore.getState().setArtifactMessageId(null)}
-        onSaved={() => useWorkbenchStore.getState().refreshArtifacts()}
-      />
+      {artifactMessageId ? (
+        <Suspense fallback={null}>
+          <ArtifactSaveDialog
+            messageId={artifactMessageId}
+            onClose={() => useWorkbenchStore.getState().setArtifactMessageId(null)}
+            onSaved={() => useWorkbenchStore.getState().refreshArtifacts()}
+          />
+        </Suspense>
+      ) : null}
     </TooltipProvider>
   );
 }

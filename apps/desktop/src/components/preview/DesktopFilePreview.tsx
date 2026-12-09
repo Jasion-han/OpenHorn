@@ -1,9 +1,9 @@
 import { Check, RefreshCw } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark, oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Button, cn } from "ui";
 import { formatPreviewLabel, getPreviewLabel } from "../../lib/i18n/agent";
+import { SyntaxHighlighter } from "../../lib/prismLight";
 import { languageForPath } from "../../lib/referenceLink";
 import { THEME_MODE_CHANGE_EVENT } from "../../lib/theme";
 import { useChatStore } from "../../stores/chatStore";

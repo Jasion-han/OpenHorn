@@ -705,10 +705,20 @@ export function DesktopChatArea() {
     void sidecarRun.preconnect(acpChannel.id);
   }, [channels]);
 
-  // Prefetch enabled skills + MCP servers for the slash (/) command panel.
-  // currentConversation?.id and slashOpen are intentional re-fetch triggers.
+  // Prefetch enabled skills + MCP servers for the slash (/) command panel with
+  // a 30s TTL so switching conversations or closing `/` does not trigger
+  // redundant Tauri disk scans + HTTP calls.
+  const slashPrefetchAtRef = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps are triggers, not read in body
   useEffect(() => {
+    const now = Date.now();
+    if (!slashOpen && slashPrefetchAtRef.current > 0 && now - slashPrefetchAtRef.current < 30_000) {
+      return;
+    }
+    if (slashOpen && now - slashPrefetchAtRef.current < 10_000) {
+      return;
+    }
+    slashPrefetchAtRef.current = now;
     let cancelled = false;
     void (async () => {
       try {

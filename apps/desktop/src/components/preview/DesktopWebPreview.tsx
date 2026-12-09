@@ -26,7 +26,7 @@ const HISTORY_REFRESH_DELAY_MS = 300;
 // Pre-snapshots are taken on input that may open a dialog; this is the
 // minimum spacing between two of them (each one rasterises + PNG-encodes the
 // page on the native main thread).
-const PRE_SNAPSHOT_THROTTLE_MS = 250;
+const PRE_SNAPSHOT_THROTTLE_MS = 1500;
 // A pre-snapshot older than this is not trusted to match what is on screen.
 const PRE_SNAPSHOT_MAX_AGE_MS = 3000;
 
@@ -40,8 +40,17 @@ function rectOf(element: HTMLElement): PreviewWebviewRect {
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || target.isContentEditable;
+}
+
 /** Keys that plausibly activate something which opens a dialog. */
 function mayOpenDialog(event: KeyboardEvent): boolean {
+  if (isEditableTarget(event.target)) {
+    return (event.metaKey || event.ctrlKey) && event.key.length === 1;
+  }
   if (event.key === "Enter" || event.key === " ") return true;
   return (event.metaKey || event.ctrlKey) && event.key.length === 1;
 }
@@ -178,13 +187,18 @@ export function DesktopWebPreview({ tab, active }: { tab: WebTab; active: boolea
       });
       pendingSnapshotRef.current = pending;
     };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element)) return;
+      if (!event.target.closest('button, [role="button"], [role="menuitem"], a')) return;
+      capture();
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (mayOpenDialog(event)) capture();
     };
-    document.addEventListener("pointerdown", capture, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", capture, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [desktop, visible, label]);
