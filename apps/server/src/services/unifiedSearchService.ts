@@ -112,20 +112,8 @@ export async function unifiedSearch(userId: string, input: string): Promise<Unif
     ),
     messageResults(),
     read(
-      "artifact",
-      `SELECT a.id,a.title,substr(v.content,max(1,instr(lower(v.content),lower(?2))-50),220) AS snippet FROM saved_artifacts a JOIN saved_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version WHERE a.user_id=?1 AND (instr(lower(a.title),lower(?2))>0 OR instr(lower(v.content),lower(?2))>0) ORDER BY a.updated_at DESC,a.id LIMIT ?3`,
-    ),
-    read(
-      "recipe",
-      `SELECT id,json_extract(spec,'$.title') AS title,substr(json_extract(spec,'$.promptTemplate'),1,220) AS snippet FROM task_recipes WHERE user_id=?1 AND json_valid(spec) AND (instr(lower(json_extract(spec,'$.title')),lower(?2))>0 OR instr(lower(json_extract(spec,'$.description')),lower(?2))>0 OR instr(lower(json_extract(spec,'$.promptTemplate')),lower(?2))>0) ORDER BY updated_at DESC,id LIMIT ?3`,
-    ),
-    read(
       "project",
       `SELECT id,name AS title,'' AS snippet FROM projects WHERE user_id=?1 AND instr(lower(name),lower(?2))>0 ORDER BY updated_at DESC,id LIMIT ?3`,
-    ),
-    read(
-      "reviews",
-      `SELECT id,title,'' AS snippet FROM review_workspaces WHERE user_id=?1 AND instr(lower(title),lower(?2))>0 ORDER BY updated_at DESC,id LIMIT ?3`,
     ),
   ]);
   return groups.flat();

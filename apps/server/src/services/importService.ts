@@ -25,18 +25,12 @@ import {
   mcpServers,
   messages,
   projects,
-  reviewWorkspaces,
-  savedArtifacts,
-  savedArtifactVersions,
   scheduledTasks,
   settings,
-  taskRecipes,
-  taskRecipeVersions,
 } from "db";
 import { and, eq, sql } from "drizzle-orm";
 import { assistantMessageContent } from "shared/message-text";
 import { validateRecipeSpec } from "shared/recipes";
-import { validateReviewData } from "shared/reviews";
 import type {
   BackupImportFailure,
   ImportKind,
@@ -98,9 +92,6 @@ export interface ImportResult {
   mcpServers: { imported: number; skipped: number; needsConfirm: number };
   scheduledTasks: { imported: number };
   errors: string[];
-  recipes?: { imported: number; skipped: number };
-  artifacts?: { imported: number; skipped: number };
-  reviewWorkspaces?: { imported: number; skipped: number };
   library?: LibraryImportCounts;
   backupFailure?: BackupImportFailure;
   /** Id of the `import_records` row written for this run (absent when nothing could be parsed). */
@@ -495,85 +486,12 @@ async function applyOpenHornBackup(
     mcpRows = rows("mcp-servers.json");
   const taskRows = rows("scheduled-tasks.json"),
     settingRows = rows("settings.json");
-  const attRows = rows("attachments.json"),
-    recipeRows = rows("task-recipes.json");
-  const recipeVersionRows = rows("task-recipe-versions.json");
-  const artifactRows = rows("saved-artifacts.json"),
-    artifactVersionRows = rows("saved-artifact-versions.json");
-  const reviewRows = rows("review-workspaces.json");
+  const attRows = rows("attachments.json");
   const libraryDocuments = rows("library-documents.json");
   const libraryQuestions = rows("library-questions.json");
   const libraryFolders = rows("library-folders.json");
   progress.section = "library";
   const libraryBackup = prepareLibraryBackup(libraryDocuments, libraryQuestions, libraryFolders);
-  const groupVersions = (versions: Row[], key: "recipeId" | "artifactId") => {
-    const histories = new Map<string, Row[]>();
-    for (const version of versions) {
-      const group = histories.get(version[key]);
-      if (group) group.push(version);
-      else histories.set(version[key], [version]);
-    }
-    return histories;
-  };
-  progress.section = "recipes";
-  const recipeHistories = groupVersions(recipeVersionRows, "recipeId");
-  for (const row of recipeRows) {
-    const versions = (recipeHistories.get(row.id) ?? []).sort((a, b) => a.version - b.version);
-    if (
-      !Number.isSafeInteger(row.version) ||
-      row.version < 1 ||
-      versions.length !== row.version ||
-      versions.some((version, index) => version.version !== index + 1)
-    )
-      throw new Error("Invalid recipe backup history");
-    validateRecipeSpec(typeof row.spec === "string" ? JSON.parse(row.spec) : row.spec);
-    for (const version of versions)
-      validateRecipeSpec(
-        typeof version.spec === "string" ? JSON.parse(version.spec) : version.spec,
-      );
-  }
-  progress.section = "artifacts";
-  const artifactHistories = groupVersions(artifactVersionRows, "artifactId");
-  for (const row of artifactRows) {
-    const versions = (artifactHistories.get(row.id) ?? []).sort((a, b) => a.version - b.version);
-    if (
-      !Number.isSafeInteger(row.currentVersion) ||
-      row.currentVersion < 1 ||
-      versions.length !== row.currentVersion ||
-      versions.some(
-        (version, index) =>
-          version.version !== index + 1 ||
-          typeof version.content !== "string" ||
-          !["markdown", "html", "openui"].includes(version.format),
-      )
-    )
-      throw new Error("Invalid artifact backup history");
-  }
-  progress.section = "review workspaces";
-  const reviewSnapshots = new Map<
-    string,
-    { data: ReturnType<typeof validateReviewData>; dates: Row }
-  >();
-  for (const row of reviewRows) {
-    if (
-      typeof row.title !== "string" ||
-      !row.title.trim() ||
-      row.title.length > 200 ||
-      !Number.isSafeInteger(row.revision) ||
-      row.revision < 1
-    )
-      throw new Error("Invalid review workspace backup");
-    const data = validateReviewData(typeof row.data === "string" ? JSON.parse(row.data) : row.data);
-    const dates = reviveDates(row);
-    if (
-      !(dates.createdAt instanceof Date) ||
-      !Number.isFinite(dates.createdAt.getTime()) ||
-      !(dates.updatedAt instanceof Date) ||
-      !Number.isFinite(dates.updatedAt.getTime())
-    )
-      throw new Error("Invalid review workspace dates");
-    reviewSnapshots.set(row.id, { data, dates });
-  }
   progress.section = "scheduled tasks";
   for (const row of taskRows) {
     if (!row.recipeSnapshot) continue;
@@ -594,9 +512,6 @@ async function applyOpenHornBackup(
     ownMcps,
     ownTasks,
     ownSettings,
-    ownRecipes,
-    ownArtifacts,
-    ownReviews,
     ownMessageRows,
     ownAttachmentRows,
     ownModelRows,
@@ -607,9 +522,6 @@ async function applyOpenHornBackup(
     db.select().from(mcpServers).where(eq(mcpServers.userId, userId)),
     db.select().from(scheduledTasks).where(eq(scheduledTasks.userId, userId)),
     db.select().from(settings).where(eq(settings.userId, userId)),
-    db.select().from(taskRecipes).where(eq(taskRecipes.userId, userId)),
-    db.select().from(savedArtifacts).where(eq(savedArtifacts.userId, userId)),
-    db.select().from(reviewWorkspaces).where(eq(reviewWorkspaces.userId, userId)),
     db
       .select()
       .from(messages)
@@ -635,16 +547,9 @@ async function applyOpenHornBackup(
     | typeof scheduledTasks
     | typeof settings
     | typeof attachments
-    | typeof channelModels
-    | typeof taskRecipes
-    | typeof savedArtifacts;
-  type ReviewIdentityTable = IdentityTable | typeof reviewWorkspaces;
-  const importedRow = <
-    T extends ReviewIdentityTable | typeof taskRecipeVersions | typeof savedArtifactVersions,
-  >(
-    _table: T,
-    row: Row,
-  ): T["$inferInsert"] => reviveDates(row) as T["$inferInsert"];
+    | typeof channelModels;
+  const importedRow = <T extends IdentityTable>(_table: T, row: Row): T["$inferInsert"] =>
+    reviveDates(row) as T["$inferInsert"];
   const stableId = (kind: string, original: string, salt = 0) => {
     const hex = createHash("sha256")
       .update(JSON.stringify(["openhorn-backup", userId, kind, original, salt]))
@@ -658,7 +563,7 @@ async function applyOpenHornBackup(
     ].join("-");
   };
   async function identities(
-    table: ReviewIdentityTable,
+    table: IdentityTable,
     incoming: Row[],
     ownedRows: Array<{ id: string }>,
     kind: string,
@@ -730,9 +635,6 @@ async function applyOpenHornBackup(
     ownModelRows.map((row) => row.channel_models),
     "model",
   );
-  const recipeIds = await identities(taskRecipes, recipeRows, ownRecipes, "recipe");
-  const artifactIds = await identities(savedArtifacts, artifactRows, ownArtifacts, "artifact");
-  const reviewIds = await identities(reviewWorkspaces, reviewRows, ownReviews, "review-workspace");
   const reference = (
     ids: { map: Map<string, string>; owned: Set<string> },
     value: unknown,
@@ -1083,127 +985,6 @@ async function applyOpenHornBackup(
     collector.count("attachments", "imported");
   }
 
-  if (entries.has("task-recipes.json")) result.recipes = { imported: 0, skipped: 0 };
-  progress.section = "recipes";
-  for (const row of recipeRows) {
-    if (!insertable(recipeIds, row.id)) {
-      if (result.recipes) result.recipes.skipped++;
-      collector.add("recipes", {
-        label: String(typeof row.spec === "string" ? JSON.parse(row.spec).title : row.id),
-        status: "skipped",
-      });
-      continue;
-    }
-    const versions = recipeHistories.get(row.id) ?? [];
-    const spec = rebindSpec(row.spec);
-    await db.transaction(async (tx) => {
-      await tx.insert(taskRecipes).values({
-        ...importedRow(taskRecipes, row),
-        id: recipeIds.map.get(row.id),
-        userId,
-        spec: JSON.stringify(spec),
-      });
-      for (const version of versions)
-        await tx.insert(taskRecipeVersions).values({
-          ...importedRow(taskRecipeVersions, version),
-          id: stableId("recipe-version", `${String(recipeIds.map.get(row.id))}:${version.version}`),
-          recipeId: recipeIds.map.get(row.id),
-          spec: JSON.stringify(rebindSpec(version.spec)),
-        });
-    });
-    if (result.recipes) result.recipes.imported++;
-    collector.add("recipes", { label: spec.title, status: "imported" });
-  }
-  if (entries.has("saved-artifacts.json")) result.artifacts = { imported: 0, skipped: 0 };
-  progress.section = "artifacts";
-  for (const row of artifactRows) {
-    if (!insertable(artifactIds, row.id)) {
-      if (result.artifacts) result.artifacts.skipped++;
-      collector.add("artifacts", { label: String(row.title), status: "skipped" });
-      continue;
-    }
-    const versions = artifactHistories.get(row.id) ?? [];
-    await db.transaction(async (tx) => {
-      await tx.insert(savedArtifacts).values({
-        ...importedRow(savedArtifacts, row),
-        id: artifactIds.map.get(row.id),
-        userId,
-        projectId: reference(projectIds, row.projectId),
-      });
-      for (const version of versions) {
-        let sourceConversationId = reference(convIds, version.sourceConversationId);
-        let sourceMessageId = reference(messageIds, version.sourceMessageId);
-        if (sourceMessageId) {
-          const [source] = await tx
-            .select({ conversationId: messages.conversationId })
-            .from(messages)
-            .innerJoin(conversations, eq(messages.conversationId, conversations.id))
-            .where(and(eq(messages.id, sourceMessageId), eq(conversations.userId, userId)))
-            .limit(1);
-          if (!source || source.conversationId !== sourceConversationId) sourceMessageId = null;
-        }
-        if (sourceConversationId) {
-          const [source] = await tx
-            .select({ id: conversations.id })
-            .from(conversations)
-            .where(
-              and(eq(conversations.id, sourceConversationId), eq(conversations.userId, userId)),
-            )
-            .limit(1);
-          if (!source) {
-            sourceConversationId = null;
-            sourceMessageId = null;
-          }
-        }
-        await tx.insert(savedArtifactVersions).values({
-          ...importedRow(savedArtifactVersions, version),
-          id: stableId(
-            "artifact-version",
-            `${String(artifactIds.map.get(row.id))}:${version.version}`,
-          ),
-          artifactId: artifactIds.map.get(row.id),
-          sourceConversationId,
-          sourceMessageId,
-        });
-      }
-    });
-    if (result.artifacts) result.artifacts.imported++;
-    collector.add("artifacts", { label: String(row.title), status: "imported" });
-  }
-  if (entries.has("review-workspaces.json")) result.reviewWorkspaces = { imported: 0, skipped: 0 };
-  progress.section = "review workspaces";
-  for (const row of reviewRows) {
-    if (!insertable(reviewIds, row.id)) {
-      if (result.reviewWorkspaces) result.reviewWorkspaces.skipped++;
-      continue;
-    }
-    const preparedReview = reviewSnapshots.get(row.id);
-    if (!preparedReview) throw new Error("Missing review backup snapshot");
-    const { data, dates } = preparedReview;
-    for (const run of data.runs) {
-      run.conversationId = reference(convIds, run.conversationId);
-      run.sourceMessageId = reference(messageIds, run.sourceMessageId);
-      if (run.sourceMessageId) {
-        const [source] = await db
-          .select({ conversationId: messages.conversationId })
-          .from(messages)
-          .innerJoin(conversations, eq(messages.conversationId, conversations.id))
-          .where(and(eq(messages.id, run.sourceMessageId), eq(conversations.userId, userId)))
-          .limit(1);
-        if (!source || source.conversationId !== run.conversationId) run.sourceMessageId = null;
-      }
-    }
-    await db.insert(reviewWorkspaces).values({
-      id: reviewIds.map.get(row.id) as string,
-      userId,
-      title: row.title.trim(),
-      revision: row.revision,
-      data: JSON.stringify(data),
-      createdAt: dates.createdAt,
-      updatedAt: dates.updatedAt,
-    });
-    if (result.reviewWorkspaces) result.reviewWorkspaces.imported++;
-  }
   if (
     entries.has("library-documents.json") ||
     entries.has("library-questions.json") ||
@@ -1234,9 +1015,7 @@ async function applyOpenHornBackup(
       // is historical provenance and is never used to load another user's recipe.
       recipeSnapshot = JSON.stringify({
         ...snapshot,
-        recipeId:
-          reference(recipeIds, snapshot.recipeId) ??
-          stableId("missing-recipe", String(snapshot.recipeId)),
+        recipeId: stableId("missing-recipe", String(snapshot.recipeId)),
         spec: rebindSpec(snapshot.spec),
       });
     }

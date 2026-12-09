@@ -13,34 +13,15 @@ import {
   mcpServers,
   messages,
   projects,
-  savedArtifacts,
-  savedArtifactVersions,
   scheduledTasks,
   settings,
-  taskRecipes,
-  taskRecipeVersions,
   users,
 } from "db";
 import { eq } from "drizzle-orm";
-import type { FrozenRecipeSnapshot, RecipeSpec } from "shared/types";
 import yauzl from "yauzl";
 import { client, db } from "../db";
-import {
-  appendArtifactVersion,
-  createArtifact,
-  getArtifactDetail,
-  listArtifacts,
-} from "./artifactService";
 import { estimateExportSize, exportBackup } from "./exportService";
-import { getImportRecord } from "./importRecordsService";
 import { importOpenHornBackup } from "./importService";
-import {
-  createRecipe,
-  getRecipe,
-  listRecipes,
-  scheduleRecipe,
-  updateRecipe,
-} from "./recipeService";
 
 async function seedUser() {
   const id = crypto.randomUUID();
@@ -87,8 +68,6 @@ async function cleanupUser(userId: string) {
     await db.delete(messages).where(eq(messages.conversationId, id));
   }
   for (const table of [
-    savedArtifacts,
-    taskRecipes,
     scheduledTasks,
     conversations,
     channels,
@@ -291,10 +270,10 @@ test("backup: asynchronous output open failure rejects without an unhandled stre
   }
 });
 
-test("workbench backup remaps foreign IDs and natural-key references, preserves all revisions and source-independent copies", async () => {
+test("backup remaps foreign IDs and natural-key references across accounts", async () => {
   const source = await seedUser();
   const destination = await seedUser();
-  const dir = await mkdtemp(path.join(tmpdir(), "openhorn-workbench-backup-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "openhorn-remap-backup-"));
   const previousDataDir = process.env.OPENHORN_DATA_DIR;
   process.env.OPENHORN_DATA_DIR = path.join(dir, "restored");
   try {
@@ -326,7 +305,7 @@ test("workbench backup remaps foreign IDs and natural-key references, preserves 
         userId,
         name: "Synthetic channel",
         provider: "openai",
-        apiKey: "DO_NOT_EXPORT_WORKBENCH_SECRET",
+        apiKey: "DO_NOT_EXPORT_SECRET",
         createdAt: now,
         updatedAt: now,
       });
@@ -340,30 +319,6 @@ test("workbench backup remaps foreign IDs and natural-key references, preserves 
       createdAt: now,
       updatedAt: now,
     });
-    const spec: RecipeSpec = {
-      title: "First recipe title",
-      description: "Initial description",
-      promptTemplate: "Report {{company}}",
-      parameters: [{ key: "company", label: "Company", type: "text", required: true }],
-      requirements: {
-        skills: ["fixture-skill"],
-        mcpServers: [],
-        workspace: true,
-        webSearch: false,
-      },
-      projectId: sourceProject,
-      channelId: sourceChannel,
-      modelId: "synthetic-model",
-      outputFormat: "markdown",
-    };
-    const recipe = await createRecipe(source, spec);
-    await updateRecipe(
-      source,
-      recipe.id,
-      { ...spec, title: "Current recipe title", promptTemplate: "Updated {{company}}" },
-      1,
-    );
-    await scheduleRecipe(source, recipe.id, 1, { company: "Synthetic company" }, "daily", "09:00");
     const conversationId = await seedConversation(source);
     await db
       .update(conversations)
@@ -385,100 +340,47 @@ test("workbench backup remaps foreign IDs and natural-key references, preserves 
       .update(messages)
       .set({ attachments: JSON.stringify([sourceAttachmentId]) })
       .where(eq(messages.id, sourceUserMessage.id));
-    const messageId = crypto.randomUUID();
-    const original = "  # Whole source\r\n中文 😀\nNo truncation.  ";
-    await db.insert(messages).values({
-      id: messageId,
-      conversationId,
-      role: "assistant",
-      content: original,
-      mode: "chat",
-      createdAt: now,
-    });
-    const first = await createArtifact(source, {
-      title: "Versioned report",
-      sourceMessageId: messageId,
+    await db.insert(scheduledTasks).values({
+      id: crypto.randomUUID(),
+      userId: source,
+      title: "Daily summary",
+      prompt: "Summarize project status",
+      frequency: "daily",
+      time: "09:00",
+      enabled: true,
       projectId: sourceProject,
-    });
-    await appendArtifactVersion(source, first.artifact.id, {
-      expectedVersion: 1,
-      content: "<h1>Version two</h1><script>window.fixture=true</script>",
-      format: "html",
-    });
-    const deletedConversation = await seedConversation(source);
-    const deletedMessage = crypto.randomUUID();
-    await db.insert(messages).values({
-      id: deletedMessage,
-      conversationId: deletedConversation,
-      role: "assistant",
-      content: "Independent source copy",
-      mode: "chat",
+      channelId: sourceChannel,
+      modelId: "synthetic-model",
       createdAt: now,
+      updatedAt: now,
     });
-    const independent = await createArtifact(source, {
-      title: "Deleted source copy",
-      sourceMessageId: deletedMessage,
-    });
-    await db.delete(conversations).where(eq(conversations.id, deletedConversation));
+
     const exported = await exportBackup(source, path.join(dir, "export"));
-    expect(exported.manifest.contents.recipes).toBe(1);
-    expect(exported.manifest.contents.recipeVersions).toBe(2);
-    expect(exported.manifest.contents.artifacts).toBe(2);
-    expect(exported.manifest.contents.artifactVersions).toBe(3);
     const archive = await readZip(exported.filePath);
     expect(
-      [...archive.values()].some((value) =>
-        value.toString().includes("DO_NOT_EXPORT_WORKBENCH_SECRET"),
-      ),
+      [...archive.values()].some((value) => value.toString().includes("DO_NOT_EXPORT_SECRET")),
     ).toBe(false);
     const restored = await importOpenHornBackup(destination, exported.filePath);
-    expect(restored.recipes).toEqual({ imported: 1, skipped: 0 });
-    expect(restored.artifacts).toEqual({ imported: 2, skipped: 0 });
     expect(restored.conversations.imported).toBe(1);
-    expect(restored.messages.imported).toBe(2);
+    expect(restored.messages.imported).toBe(1);
     expect(restored.attachments.imported).toBe(1);
+    expect(restored.scheduledTasks.imported).toBe(1);
 
-    const [importedRecipe] = await listRecipes(destination);
-    expect(importedRecipe.id === recipe.id).toBe(false);
-    expect(importedRecipe.spec.projectId).toBe(destinationProject);
-    expect(importedRecipe.spec.channelId).toBe(destinationChannel);
-    const detail = await getRecipe(destination, importedRecipe.id);
-    expect(detail?.versions.map((version) => version.spec.promptTemplate)).toEqual([
-      "Updated {{company}}",
-      "Report {{company}}",
-    ]);
     const [task] = await db
       .select()
       .from(scheduledTasks)
       .where(eq(scheduledTasks.userId, destination));
-    const snapshot = JSON.parse(task.recipeSnapshot ?? "null") as FrozenRecipeSnapshot;
     expect(task.enabled).toBe(false);
     expect(task.projectId).toBe(destinationProject);
     expect(task.channelId).toBe(destinationChannel);
-    expect(snapshot.recipeId).toBe(importedRecipe.id);
-    expect(snapshot.version).toBe(1);
-    expect(snapshot.spec.promptTemplate).toBe("Report {{company}}");
-    expect(snapshot.spec.projectId).toBe(destinationProject);
-    expect(snapshot.spec.channelId).toBe(destinationChannel);
-    expect(snapshot.renderedPrompt).toBe(task.prompt);
-    const artifacts = await listArtifacts(destination);
-    const importedArtifact = artifacts.find((row) => row.title === "Versioned report");
-    expect(importedArtifact?.id === first.artifact.id).toBe(false);
-    expect(importedArtifact?.projectId).toBe(destinationProject);
-    const versionOne = await getArtifactDetail(destination, importedArtifact?.id ?? "", 1);
-    expect(versionOne.version.content).toBe(original);
-    expect(versionOne.version.sourceConversationId === conversationId).toBe(false);
-    expect(versionOne.version.sourceMessageId === messageId).toBe(false);
+
     const [mappedConversation] = await db
       .select()
       .from(conversations)
-      .where(eq(conversations.id, versionOne.version.sourceConversationId ?? ""));
-    expect(mappedConversation.userId).toBe(destination);
-    const [mappedMessage] = await db
-      .select()
-      .from(messages)
-      .where(eq(messages.id, versionOne.version.sourceMessageId ?? ""));
-    expect(mappedMessage.conversationId).toBe(mappedConversation.id);
+      .where(eq(conversations.userId, destination));
+    expect(mappedConversation.id === conversationId).toBe(false);
+    expect(mappedConversation.projectId).toBe(destinationProject);
+    expect(mappedConversation.channelId).toBe(destinationChannel);
     const [mappedAttachment] = await db
       .select()
       .from(attachments)
@@ -491,29 +393,8 @@ test("workbench backup remaps foreign IDs and natural-key references, preserves 
       .where(eq(messages.id, mappedAttachment.messageId ?? ""));
     expect(JSON.parse(mappedUserMessage.attachments ?? "null")).toEqual([mappedAttachment.id]);
 
-    const versionTwo = await getArtifactDetail(destination, importedArtifact?.id ?? "");
-    expect(versionTwo.version.format).toBe("html");
-    expect(versionTwo.version.content).toBe(
-      "<h1>Version two</h1><script>window.fixture=true</script>",
-    );
-    expect(versionTwo.versions).toHaveLength(2);
-    const independentCopy = artifacts.find((row) => row.title === "Deleted source copy");
-    const independentDetail = await getArtifactDetail(destination, independentCopy?.id ?? "");
-    expect(independentDetail.version.content).toBe("Independent source copy");
-    expect(independentDetail.version.sourceConversationId).toBe(null);
-    expect(independentDetail.version.sourceMessageId).toBe(null);
-    expect((await getArtifactDetail(source, first.artifact.id)).artifact.currentVersion).toBe(2);
-    expect((await getArtifactDetail(source, independent.artifact.id)).version.content).toBe(
-      "Independent source copy",
-    );
-    const history = await getImportRecord(destination, restored.recordId ?? "");
-    expect(history?.parts.find((part) => part.type === "recipes")?.imported).toBe(1);
-    expect(history?.parts.find((part) => part.type === "artifacts")?.imported).toBe(2);
     const again = await importOpenHornBackup(destination, exported.filePath);
-    expect(again.recipes).toEqual({ imported: 0, skipped: 1 });
-    expect(again.artifacts).toEqual({ imported: 0, skipped: 2 });
-    expect((await listRecipes(destination)).length).toBe(1);
-    expect((await listArtifacts(destination)).length).toBe(2);
+    expect(again.conversations.skipped).toBe(1);
     expect(
       (await db.select().from(scheduledTasks).where(eq(scheduledTasks.userId, destination))).length,
     ).toBe(1);
@@ -526,113 +407,41 @@ test("workbench backup remaps foreign IDs and natural-key references, preserves 
   }
 });
 
-test("backup uses a consistent SQL snapshot while recipe and artifact versions append concurrently", async () => {
+test("backup uses a consistent SQL snapshot while conversations and messages append concurrently", async () => {
   const source = await seedUser(),
     destination = await seedUser();
   const dir = await mkdtemp(path.join(tmpdir(), "openhorn-backup-snapshot-"));
-  const realSelect = db.select;
   const realBatch = client.batch;
-  const originalSelect = realSelect.bind(db);
   const originalBatch = realBatch.bind(client);
-  const artifact = await createArtifact(source, {
-    title: "Snapshot artifact",
-    content: "artifact version one",
-  });
-  const spec: RecipeSpec = {
-    title: "Snapshot recipe",
-    description: "",
-    promptTemplate: "recipe version one",
-    parameters: [],
-    requirements: { skills: [], mcpServers: [], workspace: false, webSearch: false },
-    outputFormat: "markdown",
-  };
-  const recipe = await createRecipe(source, spec);
-  let release!: () => void;
-  const changed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let injected = false,
-    mutating = false,
-    parentReads = 0;
-  let mutation: Promise<void> | null = null;
-  const inject = () =>
-    (mutation ??= (async () => {
-      injected = true;
-      mutating = true;
-      try {
-        await updateRecipe(source, recipe.id, { ...spec, promptTemplate: "recipe version two" }, 1);
-        await appendArtifactVersion(source, artifact.artifact.id, {
-          expectedVersion: 1,
-          content: "artifact version two",
-        });
-      } finally {
-        mutating = false;
-        release();
-      }
-    })());
-  function wrap<T extends object>(target: T, table?: unknown): T {
-    return new Proxy(target, {
-      get(inner, property) {
-        if (property === "then")
-          return (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
-            (async () => {
-              if (!mutating && (table === taskRecipeVersions || table === savedArtifactVersions))
-                await changed;
-              const value = await Promise.resolve(inner);
-              if (!mutating && (table === taskRecipes || table === savedArtifacts)) {
-                parentReads++;
-                if (parentReads === 2) await inject();
-                else await changed;
-              }
-              return value;
-            })().then(resolve, reject);
-        const value = Reflect.get(inner, property, inner);
-        if (typeof value !== "function") return value;
-        // Batch prepares builders without individually executing their then().
-        if (property === "_prepare") return value.bind(inner);
-        return (...args: unknown[]) => {
-          const result = value.apply(inner, args);
-          return result && typeof result === "object"
-            ? wrap(result, property === "from" ? args[0] : table)
-            : result;
-        };
-      },
-    });
-  }
+  const conversationId = await seedConversation(source);
+  let injected = false;
   try {
-    db.select = ((...args: Parameters<typeof db.select>) =>
-      wrap(originalSelect(...args))) as typeof db.select;
     client.batch = async (...args: Parameters<typeof client.batch>) => {
       const snapshot = await originalBatch(...args);
-      await inject();
+      if (!injected) {
+        injected = true;
+        await db.insert(messages).values({
+          id: crypto.randomUUID(),
+          conversationId,
+          role: "assistant",
+          content: "appended after batch snapshot",
+          createdAt: new Date(),
+        });
+      }
       return snapshot;
     };
     const exported = await exportBackup(source, path.join(dir, "first"));
-    db.select = realSelect;
     client.batch = realBatch;
     expect(injected).toBe(true);
-    expect((await getRecipe(source, recipe.id))?.recipe.version).toBe(2);
-    expect((await getArtifactDetail(source, artifact.artifact.id)).artifact.currentVersion).toBe(2);
-    expect(exported.manifest.contents.recipeVersions).toBe(1);
-    expect(exported.manifest.contents.artifactVersions).toBe(1);
+    expect(exported.manifest.contents.conversations).toBe(1);
+    expect(exported.manifest.contents.messages).toBe(1);
     const restored = await importOpenHornBackup(destination, exported.filePath);
-    expect(restored.recipes).toEqual({ imported: 1, skipped: 0 });
-    expect(restored.artifacts).toEqual({ imported: 1, skipped: 0 });
-    const [copiedRecipe] = await listRecipes(destination);
-    const [copiedArtifact] = await listArtifacts(destination);
-    expect(copiedRecipe.version).toBe(1);
-    expect((await getRecipe(destination, copiedRecipe.id))?.versions).toHaveLength(1);
-    expect((await getArtifactDetail(destination, copiedArtifact.id)).version.content).toBe(
-      "artifact version one",
-    );
+    expect(restored.conversations.imported).toBe(1);
+    expect(restored.messages.imported).toBe(1);
     const subsequent = await exportBackup(source, path.join(dir, "second"));
-    expect(subsequent.manifest.contents.recipeVersions).toBe(2);
-    expect(subsequent.manifest.contents.artifactVersions).toBe(2);
+    expect(subsequent.manifest.contents.messages).toBe(2);
   } finally {
-    db.select = realSelect;
     client.batch = realBatch;
-    release();
-    await mutation?.catch(() => {});
     await cleanupUser(source);
     await cleanupUser(destination);
     await rm(dir, { recursive: true, force: true });

@@ -1,11 +1,4 @@
-export type UnifiedSearchKind =
-  | "conversation"
-  | "message"
-  | "artifact"
-  | "recipe"
-  | "project"
-  | "reviews"
-  | "library";
+export type UnifiedSearchKind = "conversation" | "message" | "project" | "library";
 export interface UnifiedSearchResult {
   kind: UnifiedSearchKind;
   id: string;

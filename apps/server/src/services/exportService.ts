@@ -24,13 +24,8 @@ import {
   mcpServers,
   messages,
   projects,
-  reviewWorkspaces,
-  savedArtifacts,
-  savedArtifactVersions,
   scheduledTasks,
   settings,
-  taskRecipes,
-  taskRecipeVersions,
 } from "db";
 import { asc, count, eq, type SQLWrapper, sql } from "drizzle-orm";
 import { db } from "../db";
@@ -61,11 +56,6 @@ export interface ExportManifest {
     mcpServers: number;
     scheduledTasks: number;
     settings: number;
-    recipes?: number;
-    recipeVersions?: number;
-    artifacts?: number;
-    artifactVersions?: number;
-    reviewWorkspaces?: number;
     libraryDocuments?: number;
     libraryQuestions?: number;
   };
@@ -97,11 +87,6 @@ async function collectExportData(userId: string) {
     mcpRows,
     taskRows,
     settingRows,
-    recipeRows,
-    recipeVersionRows,
-    artifactRows,
-    artifactVersionRows,
-    reviewRows,
     libraryRows,
     libraryFolderRows,
     libraryQuestionRows,
@@ -127,19 +112,6 @@ async function collectExportData(userId: string) {
     db.select().from(mcpServers).where(eq(mcpServers.userId, userId)),
     db.select().from(scheduledTasks).where(eq(scheduledTasks.userId, userId)),
     db.select().from(settings).where(eq(settings.userId, userId)),
-    db.select().from(taskRecipes).where(eq(taskRecipes.userId, userId)),
-    db
-      .select()
-      .from(taskRecipeVersions)
-      .innerJoin(taskRecipes, eq(taskRecipeVersions.recipeId, taskRecipes.id))
-      .where(eq(taskRecipes.userId, userId)),
-    db.select().from(savedArtifacts).where(eq(savedArtifacts.userId, userId)),
-    db
-      .select()
-      .from(savedArtifactVersions)
-      .innerJoin(savedArtifacts, eq(savedArtifactVersions.artifactId, savedArtifacts.id))
-      .where(eq(savedArtifacts.userId, userId)),
-    db.select().from(reviewWorkspaces).where(eq(reviewWorkspaces.userId, userId)),
     db
       .select()
       .from(libraryDocuments)
@@ -167,11 +139,6 @@ async function collectExportData(userId: string) {
     scheduledTasks: taskRows,
     settings: settingRows.filter(isSafeBackupSetting),
     omittedSettings: settingRows.filter((row) => !isSafeBackupSetting(row)).length,
-    recipes: recipeRows,
-    recipeVersions: recipeVersionRows.map((row) => row.task_recipe_versions),
-    artifacts: artifactRows,
-    artifactVersions: artifactVersionRows.map((row) => row.saved_artifact_versions),
-    reviewWorkspaces: reviewRows,
     libraryDocuments: libraryRows.map(
       ({
         indexToken: _token,
@@ -246,11 +213,6 @@ export async function exportBackup(
       mcpServers: data.mcpServers.length,
       scheduledTasks: data.scheduledTasks.length,
       settings: data.settings.length,
-      recipes: data.recipes.length,
-      recipeVersions: data.recipeVersions.length,
-      artifacts: data.artifacts.length,
-      artifactVersions: data.artifactVersions.length,
-      reviewWorkspaces: data.reviewWorkspaces.length,
       libraryDocuments: data.libraryDocuments.length,
       libraryQuestions: data.libraryQuestions.length,
     },
@@ -266,11 +228,6 @@ export async function exportBackup(
     "mcp-servers.json": data.mcpServers,
     "scheduled-tasks.json": data.scheduledTasks,
     "settings.json": data.settings,
-    "task-recipes.json": data.recipes,
-    "task-recipe-versions.json": data.recipeVersions,
-    "saved-artifacts.json": data.artifacts,
-    "saved-artifact-versions.json": data.artifactVersions,
-    "review-workspaces.json": data.reviewWorkspaces,
     "library-documents.json": data.libraryDocuments,
     "library-folders.json": data.libraryFolders,
     "library-questions.json": data.libraryQuestions,
@@ -462,24 +419,6 @@ export async function estimateExportSize(
       })
       .from(libraryQuestions)
       .where(eq(libraryQuestions.userId, userId)),
-    db
-      .select({ b: bytes(savedArtifactVersions.content) })
-      .from(savedArtifactVersions)
-      .innerJoin(savedArtifacts, eq(savedArtifactVersions.artifactId, savedArtifacts.id))
-      .where(eq(savedArtifacts.userId, userId)),
-    db
-      .select({ b: bytes(taskRecipes.spec) })
-      .from(taskRecipes)
-      .where(eq(taskRecipes.userId, userId)),
-    db
-      .select({ b: bytes(taskRecipeVersions.spec) })
-      .from(taskRecipeVersions)
-      .innerJoin(taskRecipes, eq(taskRecipeVersions.recipeId, taskRecipes.id))
-      .where(eq(taskRecipes.userId, userId)),
-    db
-      .select({ b: bytes(reviewWorkspaces.data) })
-      .from(reviewWorkspaces)
-      .where(eq(reviewWorkspaces.userId, userId)),
     db
       .select({
         b: bytes(scheduledTasks.title, scheduledTasks.prompt, scheduledTasks.recipeSnapshot),

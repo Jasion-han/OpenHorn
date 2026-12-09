@@ -1,18 +1,7 @@
 import { expect, test } from "bun:test";
-import {
-  conversations,
-  messages,
-  projects,
-  reviewWorkspaces,
-  savedArtifacts,
-  taskRecipes,
-  users,
-} from "db";
+import { conversations, messages, projects, users } from "db";
 import { eq } from "drizzle-orm";
-import { createReviewData } from "shared/reviews";
 import { client, db } from "../db";
-import { createArtifact } from "./artifactService";
-import { createRecipe } from "./recipeService";
 import { unifiedSearch } from "./unifiedSearchService";
 
 test("unified search covers owned current objects, handles literal punctuation and bounds every group", async () => {
@@ -50,44 +39,12 @@ test("unified search covers owned current objects, handles literal punctuation a
         createdAt: now,
         updatedAt: now,
       });
-      await createArtifact(id, {
-        title: "Needle artifact",
-        content: `Needle ${id}`,
-        format: "markdown",
-      });
-      await createRecipe(id, {
-        title: "Needle recipe",
-        description: "Synthetic",
-        promptTemplate: "Needle task",
-        parameters: [],
-        requirements: { skills: [], mcpServers: [], workspace: false, webSearch: false },
-        outputFormat: "markdown",
-      });
-      await db.insert(reviewWorkspaces).values({
-        id: `reviews-${id}`,
-        userId: id,
-        title: "Needle reviews",
-        data: JSON.stringify(
-          createReviewData({
-            csv: "text\nExample",
-            fileName: "synthetic.csv",
-            delimiter: ",",
-            textColumn: 0,
-            ratingColumn: null,
-          }),
-        ),
-        createdAt: now,
-        updatedAt: now,
-      });
     }
     const results = await unifiedSearch(a, "needle");
     expect([...new Set(results.map((r) => r.kind))].sort()).toEqual([
-      "artifact",
       "conversation",
       "message",
       "project",
-      "recipe",
-      "reviews",
     ]);
     expect(results.some((r) => r.id.includes(b) || r.snippet.includes(b))).toBe(false);
     await client.execute({
@@ -129,9 +86,6 @@ test("unified search covers owned current objects, handles literal punctuation a
         sql: "DELETE FROM messages_fts WHERE conversation_id=?",
         args: [`conv-${id}`],
       });
-      await db.delete(savedArtifacts).where(eq(savedArtifacts.userId, id));
-      await db.delete(taskRecipes).where(eq(taskRecipes.userId, id));
-      await db.delete(reviewWorkspaces).where(eq(reviewWorkspaces.userId, id));
       await db.delete(conversations).where(eq(conversations.userId, id));
       await db.delete(projects).where(eq(projects.userId, id));
       await db.delete(users).where(eq(users.id, id));

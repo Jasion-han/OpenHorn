@@ -4,10 +4,7 @@ import { getSidebarLabel as label, type SidebarLabelKey } from "../../lib/i18n/a
 const groups: Record<UnifiedSearchKind, SidebarLabelKey> = {
   conversation: "sidebar.search.kind.conversation",
   message: "sidebar.search.kind.message",
-  artifact: "sidebar.search.kind.artifact",
-  recipe: "sidebar.search.kind.recipe",
   project: "sidebar.search.kind.project",
-  reviews: "sidebar.search.kind.reviews",
   library: "sidebar.search.kind.library",
 };
 export function UnifiedSearchResults({
