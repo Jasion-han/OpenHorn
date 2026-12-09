@@ -522,7 +522,7 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
   >();
   let mcpCleanup: (() => Promise<void>) | null = null;
   if (input.mcpServers && Object.keys(input.mcpServers).length > 0) {
-    const connected = await connectMcpTools(input.mcpServers);
+    const connected = await connectMcpTools(input.mcpServers, input.abortController.signal);
     mcpCleanup = connected.cleanup;
     const mcpTools = capMcpTools(
       anthropicTools.length,
@@ -592,6 +592,56 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
   let messages = buildClaudeInitialMessages(history.messages, effectivePrompt, injectable);
   const hooksConfig = await loadHooksConfig(input.cwd);
 
+  // Attach Anthropic prompt-caching breakpoints on system prompt + last tool
+  // definition so multi-turn agent loops reuse cached prefixes (0.1x input cost,
+  // 2x-4x faster TTFT).
+  const cachedSystemBlocks = finalSystem.map((block, index, arr) =>
+    index === arr.length - 1 ? { ...block, cache_control: { type: "ephemeral" as const } } : block,
+  );
+  const cachedAnthropicTools = anthropicTools.map((tool, index, arr) =>
+    index === arr.length - 1 ? { ...tool, cache_control: { type: "ephemeral" as const } } : tool,
+  );
+  const withPromptCacheBreakpoint = (
+    msgs: ReadonlyArray<{ role: "user" | "assistant"; content: unknown }>,
+  ): Anthropic.MessageParam[] => {
+    if (msgs.length === 0) return [];
+    const lastIdx = msgs.length - 1;
+    return msgs.map((msg, idx) => {
+      if (idx !== lastIdx || msg.role !== "user") {
+        return msg as Anthropic.MessageParam;
+      }
+      if (typeof msg.content === "string") {
+        return {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: msg.content,
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        } as Anthropic.MessageParam;
+      }
+      if (Array.isArray(msg.content) && msg.content.length > 0) {
+        const blocks = msg.content.map((block, bIdx, bArr) =>
+          bIdx === bArr.length - 1 && block && typeof block === "object"
+            ? { ...(block as Record<string, unknown>), cache_control: { type: "ephemeral" } }
+            : block,
+        );
+        return { role: "user", content: blocks } as Anthropic.MessageParam;
+      }
+      return msg as Anthropic.MessageParam;
+    });
+  };
+  const CLAUDE_READ_ONLY_TOOLS = new Set([
+    "Read",
+    "Grep",
+    "Glob",
+    "WebSearch",
+    "WebFetch",
+    "Subagent",
+  ]);
+
   let turnCount = 0;
   let totalPromptTokens = 0;
   let totalCompletionTokens = 0;
@@ -613,9 +663,9 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
         {
           model,
           max_tokens: policy.maxOutputTokens,
-          system: finalSystem,
-          messages: messages as Anthropic.MessageParam[],
-          tools: anthropicTools as unknown as Anthropic.Tool[],
+          system: cachedSystemBlocks,
+          messages: withPromptCacheBreakpoint(messages),
+          tools: cachedAnthropicTools as unknown as Anthropic.Tool[],
         },
         { signal: input.abortController.signal },
       );
@@ -714,14 +764,16 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
         break;
       }
 
-      const toolResults: Array<{
+      type ClaudeToolResultBlock = {
         type: "tool_result";
         tool_use_id: string;
         content: string;
         is_error?: boolean;
-      }> = [];
+      };
 
-      for (const block of toolUseBlocks) {
+      const executeSingleToolBlock = async (
+        block: Anthropic.ToolUseBlock,
+      ): Promise<ClaudeToolResultBlock> => {
         input.abortController.signal.throwIfAborted();
         const toolInput = (block.input || {}) as Record<string, unknown>;
 
@@ -752,13 +804,12 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
             toolName: block.name,
             toolCallId: block.id,
           });
-          toolResults.push({
+          return {
             type: "tool_result",
             tool_use_id: block.id,
             content: denyMsg,
             is_error: true,
-          });
-          continue;
+          };
         }
 
         // --- Workspace boundary check for fs tools (Read/Write/Edit) ---
@@ -771,13 +822,12 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
             toolName: block.name,
             toolCallId: block.id,
           });
-          toolResults.push({
+          return {
             type: "tool_result",
             tool_use_id: block.id,
             content: fsDeny,
             is_error: true,
-          });
-          continue;
+          };
         }
 
         // --- Bash approval for risky commands (default mode only) ---
@@ -802,13 +852,12 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
                 toolName: block.name,
                 toolCallId: block.id,
               });
-              toolResults.push({
+              return {
                 type: "tool_result",
                 tool_use_id: block.id,
                 content: denyMsg,
                 is_error: true,
-              });
-              continue;
+              };
             }
           }
         }
@@ -907,7 +956,21 @@ export async function runClaudeAgent(input: RunClaudeAgentInput): Promise<void> 
           toolCallId: block.id,
           ...(searchSource ? { searchSource } : {}),
         });
-        toolResults.push({ type: "tool_result", tool_use_id: block.id, content: result });
+        return { type: "tool_result", tool_use_id: block.id, content: result };
+      };
+
+      // Execute pure read-only batches concurrently (3x-5x faster multi-lookup turns);
+      // keep mutating or mixed batches strictly sequential.
+      const allReadOnly =
+        toolUseBlocks.length > 1 &&
+        toolUseBlocks.every((block) => CLAUDE_READ_ONLY_TOOLS.has(block.name));
+      const toolResults: ClaudeToolResultBlock[] = allReadOnly
+        ? await Promise.all(toolUseBlocks.map((block) => executeSingleToolBlock(block)))
+        : [];
+      if (!allReadOnly) {
+        for (const block of toolUseBlocks) {
+          toolResults.push(await executeSingleToolBlock(block));
+        }
       }
 
       // Append the assistant's response and the tool results to the message

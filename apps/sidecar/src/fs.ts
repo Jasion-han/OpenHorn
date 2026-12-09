@@ -24,6 +24,9 @@ function shouldHideName(name: string) {
   return name === ".openhorn";
 }
 
+const MAX_FS_READ_BYTES = 10 * 1024 * 1024;
+const STAT_BATCH_SIZE = 64;
+
 export async function fsList(input: {
   workspaceRoot: string;
   dir: string;
@@ -38,28 +41,32 @@ export async function fsList(input: {
   });
 
   const entries = await readdir(resolvedDir, { withFileTypes: true });
+  const visible = entries.filter((entry) => !shouldHideName(entry.name));
   const results: FsEntry[] = [];
 
-  for (const entry of entries) {
-    if (shouldHideName(entry.name)) continue;
-    const kind: FsEntry["kind"] = entry.isDirectory() ? "dir" : "file";
-    const full = path.join(resolvedDir, entry.name);
-
-    let s: { size: number; mtimeMs: number } | null = null;
-    try {
-      const st = await stat(full);
-      s = { size: st.size, mtimeMs: st.mtimeMs };
-    } catch {
-      // ignore
-    }
-
-    results.push({
-      name: entry.name,
-      path: path.relative(input.workspaceRoot, full),
-      kind,
-      size: s?.size,
-      mtimeMs: s?.mtimeMs,
-    });
+  for (let i = 0; i < visible.length; i += STAT_BATCH_SIZE) {
+    const batch = visible.slice(i, i + STAT_BATCH_SIZE);
+    const batchEntries = await Promise.all(
+      batch.map(async (entry): Promise<FsEntry> => {
+        const kind: FsEntry["kind"] = entry.isDirectory() ? "dir" : "file";
+        const full = path.join(resolvedDir, entry.name);
+        let s: { size: number; mtimeMs: number } | null = null;
+        try {
+          const st = await stat(full);
+          s = { size: st.size, mtimeMs: st.mtimeMs };
+        } catch {
+          // ignore
+        }
+        return {
+          name: entry.name,
+          path: path.relative(input.workspaceRoot, full),
+          kind,
+          size: s?.size,
+          mtimeMs: s?.mtimeMs,
+        };
+      }),
+    );
+    results.push(...batchEntries);
   }
 
   results.sort((a, b) => {
@@ -82,6 +89,12 @@ export async function fsReadText(input: {
     workspaceRoot: input.workspaceRoot,
     resolvedPath: resolved,
   });
+  const st = await stat(resolved);
+  if (st.size > MAX_FS_READ_BYTES) {
+    throw new Error(
+      `File exceeds maximum readable size (${Math.round(st.size / (1024 * 1024))}MB > 10MB)`,
+    );
+  }
   const content = await readFile(resolved, "utf8");
   return { content };
 }

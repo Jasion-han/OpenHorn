@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, open as openFile, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   Agent,
@@ -274,10 +274,21 @@ export async function executeTool(
     if (!filePath) return "Error: path is required";
     try {
       const resolved = await resolveReadPathInWorkspace(cwd, filePath, options?.readAllowRoots);
-      const content = await readFile(resolved, "utf-8");
-      return content.length > MAX_READ_CHARS
-        ? `${content.slice(0, MAX_READ_CHARS)}\n...(truncated)`
-        : content;
+      // Bounded read: read at most MAX_READ_CHARS * 4 + 4 bytes so reading a
+      // huge log/data file never allocates hundreds of MB of RAM.
+      const maxBytes = MAX_READ_CHARS * 4 + 4;
+      const fh = await openFile(resolved, "r");
+      try {
+        const buf = Buffer.allocUnsafe(maxBytes);
+        const { bytesRead } = await fh.read(buf, 0, maxBytes, 0);
+        const content = buf.subarray(0, bytesRead).toString("utf-8");
+        const hitByteCap = bytesRead === maxBytes;
+        return content.length > MAX_READ_CHARS || hitByteCap
+          ? `${content.slice(0, MAX_READ_CHARS)}\n...(truncated)`
+          : content;
+      } finally {
+        await fh.close();
+      }
     } catch (err) {
       return `Error: ${err instanceof Error ? err.message : "read failed"}`;
     }
@@ -356,31 +367,85 @@ export async function executeTool(
     } catch (err) {
       return `Error: ${err instanceof Error ? err.message : "invalid path"}`;
     }
-    // Use execFile with explicit args array to avoid shell injection.
-    // grep is invoked directly (no shell), so $() / backticks are harmless.
-    const args = ["-rn", "--exclude-dir=node_modules", "--exclude-dir=.git"];
-    if (include) args.push(`--include=${include}`);
-    args.push("--", pattern, resolvedSearchPath);
-    return new Promise((resolve) => {
-      execFile(
-        "grep",
-        args,
-        {
-          cwd,
-          timeout: SUBPROCESS_TIMEOUT_MS,
-          maxBuffer: BASH_MAX_BUFFER,
-          signal: options?.signal,
-          env: sanitizeChildEnv(process.env),
-        },
-        (_err, stdout) => {
+    const execOpts = {
+      cwd,
+      timeout: SUBPROCESS_TIMEOUT_MS,
+      maxBuffer: BASH_MAX_BUFFER,
+      signal: options?.signal,
+      env: sanitizeChildEnv(process.env),
+    };
+    const runGrepFallback = () =>
+      new Promise<string>((resolve) => {
+        const fallbackArgs = [
+          "-rnI",
+          "--exclude-dir=node_modules",
+          "--exclude-dir=.git",
+          "--exclude-dir=target",
+          "--exclude-dir=dist",
+          "--exclude-dir=.next",
+          "--exclude-dir=build",
+          "--exclude-dir=.venv",
+        ];
+        if (include) fallbackArgs.push(`--include=${include}`);
+        fallbackArgs.push("--", pattern, resolvedSearchPath);
+        execFile("grep", fallbackArgs, execOpts, (err, stdout) => {
           const out = (stdout || "").trim();
-          if (!out) resolve("No matches found");
-          else
+          if (out) {
             resolve(
               out.length > MAX_GREP_CHARS ? `${out.slice(0, MAX_GREP_CHARS)}\n...(truncated)` : out,
             );
-        },
-      );
+            return;
+          }
+          const code = (err as { code?: unknown; killed?: boolean } | null)?.code;
+          if ((err as { killed?: boolean } | null)?.killed) {
+            resolve("Error: grep timed out (try narrowing the search path or include filter)");
+          } else if (err && code !== 1) {
+            resolve(`Error: ${err.message}`);
+          } else {
+            resolve("No matches found");
+          }
+        });
+      });
+
+    // Prefer ripgrep (`rg`): multi-threaded, respects .gitignore, skips binaries
+    // and heavy build/vendor dirs (10x-100x faster on monorepos). Falls back to
+    // pruned POSIX `grep -rnI` when `rg` is unavailable.
+    return new Promise((resolve) => {
+      const rgArgs = [
+        "--no-heading",
+        "--line-number",
+        "--color=never",
+        "--max-count=500",
+        "--max-filesize=2M",
+        "--glob=!node_modules/**",
+        "--glob=!.git/**",
+        "--glob=!target/**",
+        "--glob=!dist/**",
+      ];
+      if (include) rgArgs.push("--glob", include);
+      rgArgs.push("--", pattern, resolvedSearchPath);
+      execFile("rg", rgArgs, execOpts, (err, stdout) => {
+        const code = (err as { code?: unknown; killed?: boolean } | null)?.code;
+        if (code === "ENOENT") {
+          void runGrepFallback().then(resolve);
+          return;
+        }
+        const out = (stdout || "").trim();
+        if (out) {
+          resolve(
+            out.length > MAX_GREP_CHARS ? `${out.slice(0, MAX_GREP_CHARS)}\n...(truncated)` : out,
+          );
+          return;
+        }
+        if ((err as { killed?: boolean } | null)?.killed) {
+          resolve("Error: search timed out (try narrowing the search path or include filter)");
+        } else if (err && code !== 1) {
+          // Regex syntax error or unsupported flag in rg — fall back to grep
+          void runGrepFallback().then(resolve);
+        } else {
+          resolve("No matches found");
+        }
+      });
     });
   }
 
@@ -404,17 +469,37 @@ export async function executeTool(
     } catch (err) {
       return `Error: ${err instanceof Error ? err.message : "invalid path"}`;
     }
-    // Use execFile with explicit args to avoid shell injection via crafted patterns.
+    // Use `-prune` so `find` never descends into node_modules/.git/target/dist
+    // (10x-100x faster than `-not -path` which still traverses every child file).
     const args = [
       resolvedDir,
+      "(",
+      "-name",
+      "node_modules",
+      "-o",
+      "-name",
+      ".git",
+      "-o",
+      "-name",
+      "target",
+      "-o",
+      "-name",
+      "dist",
+      "-o",
+      "-name",
+      ".next",
+      "-o",
+      "-name",
+      "build",
+      "-o",
+      "-name",
+      ".venv",
+      ")",
+      "-prune",
+      "-o",
       "-name",
       namePattern,
-      "-not",
-      "-path",
-      "*/node_modules/*",
-      "-not",
-      "-path",
-      "*/.git/*",
+      "-print",
     ];
     return new Promise((resolve) => {
       execFile(
@@ -427,14 +512,16 @@ export async function executeTool(
           signal: options?.signal,
           env: sanitizeChildEnv(process.env),
         },
-        (_err, stdout) => {
+        (err, stdout) => {
           const out = (stdout || "").trim();
-          if (!out) {
-            resolve("No matches found");
-          } else {
+          if (out) {
             // Sort and limit results (replaces piped `| sort | head -200`)
             const lines = out.split("\n").sort();
             resolve(lines.slice(0, 200).join("\n"));
+          } else if ((err as { killed?: boolean } | null)?.killed) {
+            resolve("Error: glob timed out (try a narrower directory prefix)");
+          } else {
+            resolve("No matches found");
           }
         },
       );
@@ -1121,7 +1208,7 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
   // an oversized MCP roster degrades loudly instead of failing the request.
   let mcpCleanup: (() => Promise<void>) | null = null;
   if (input.mcpServers && Object.keys(input.mcpServers).length > 0) {
-    const connected = await connectMcpTools(input.mcpServers);
+    const connected = await connectMcpTools(input.mcpServers, input.abortController.signal);
     const mcpTools = capMcpTools(
       tools.length,
       applyMcpSearchPolicy(connected.toolsByServer, input),
@@ -1206,7 +1293,10 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
   // Summed across turns, not read off the last one. An agent loop is many model
   // calls, and pi reports each turn's own counts — reporting only the final turn
   // would bill a ten-step run as a one-step one.
+  const directSessionId = `direct-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let agentRef: Agent | null = null;
   const agent = new Agent({
+    sessionId: directSessionId,
     initialState: {
       model,
       tools,
@@ -1223,6 +1313,12 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
         ? { ...context, messages: compacted.messages }
         : context;
       if (compacted.compacted) {
+        // Persist compacted messages onto agent state so subsequent turns don't
+        // re-compact the uncompacted transcript from scratch (and keep prompt
+        // cache prefixes stable).
+        if (agentRef) {
+          agentRef.state.messages = compacted.messages;
+        }
         input.onEvent({
           type: "reasoning",
           content: `[Context compacted: folded ${compacted.droppedCount} earlier messages (${compacted.beforeTokens.toLocaleString()} → ${compacted.afterTokens.toLocaleString()} tokens)]`,
@@ -1238,6 +1334,7 @@ export async function runDirectAgent(input: RunDirectAgentInput): Promise<void> 
     getApiKey: () => apiKey,
     toolExecution: "parallel",
   });
+  agentRef = agent;
 
   let turnTextBuffer = "";
 

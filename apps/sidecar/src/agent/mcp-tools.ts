@@ -137,7 +137,9 @@ function extractText(result: unknown): string {
 async function connectServer(
   serverName: string,
   config: Record<string, unknown>,
-): Promise<{ client: Client; tools: AgentTool<TSchema>[] } | null> {
+  signal?: AbortSignal,
+  onUnhealthy?: (client: Client) => void,
+): Promise<{ client: Client; tools: AgentTool<TSchema>[]; childPid?: number } | null> {
   const transport = buildTransport(config);
   if (!transport) return null;
   const client = new Client({ name: "openhorn", version: "1.0.0" });
@@ -145,18 +147,29 @@ async function connectServer(
   // have already spawned a stdio child) must close the client, or the orphaned
   // process/connection leaks for the sidecar's lifetime.
   try {
-    await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, `connect ${serverName}`);
+    await withTimeout(
+      client.connect(transport),
+      CONNECT_TIMEOUT_MS,
+      `connect ${serverName}`,
+      signal,
+    );
     const listed = await withTimeout(
       client.listTools(),
       CONNECT_TIMEOUT_MS,
       `listTools ${serverName}`,
+      signal,
     );
+    const childPid = (transport as unknown as { _process?: { pid?: number } })?._process?.pid;
+    if (onUnhealthy) {
+      client.onclose = () => onUnhealthy(client);
+      transport.onclose = () => onUnhealthy(client);
+    }
     const tools: AgentTool<TSchema>[] = listed.tools.map((tool) => ({
       name: `mcp__${serverName}__${tool.name}`,
       label: tool.name,
       description: tool.description || `MCP tool "${tool.name}" from ${serverName}.`,
       parameters: (tool.inputSchema ?? { type: "object", properties: {} }) as unknown as TSchema,
-      execute: async (_toolCallId, params, signal) => {
+      execute: async (_toolCallId, params, callSignal) => {
         try {
           const result = await withTimeout(
             client.callTool(
@@ -165,11 +178,11 @@ async function connectServer(
                 arguments: (params ?? {}) as Record<string, unknown>,
               },
               undefined,
-              signal ? { signal } : undefined,
+              callSignal ? { signal: callSignal } : undefined,
             ),
             TOOL_CALL_TIMEOUT_MS,
             `callTool ${serverName}/${tool.name}`,
-            signal,
+            callSignal,
           );
           return {
             content: [{ type: "text", text: truncateToolOutput(extractText(result)) }],
@@ -177,6 +190,11 @@ async function connectServer(
           };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
+          // Evict hung/timed-out MCP servers immediately so they cannot poison
+          // subsequent runs for the entire 5-minute idle TTL.
+          if (/timed out|closed|eof|broken pipe/i.test(message)) {
+            onUnhealthy?.(client);
+          }
           return {
             content: [{ type: "text", text: `MCP tool "${tool.name}" failed: ${message}` }],
             details: undefined,
@@ -184,7 +202,7 @@ async function connectServer(
         }
       },
     }));
-    return { client, tools };
+    return { client, tools, childPid };
   } catch (error) {
     await client.close().catch(() => {});
     throw error;
@@ -250,9 +268,24 @@ type PoolEntry = {
   tools: AgentTool<TSchema>[];
   configHash: string;
   idleTimer: ReturnType<typeof setTimeout> | null;
+  activeRefs: number;
+  childPid?: number;
 };
 
 const pool = new Map<string, PoolEntry>();
+const inFlightConnects = new Map<
+  string,
+  { hash: string; promise: Promise<{ tools: AgentTool<TSchema>[]; entry: PoolEntry } | null> }
+>();
+
+function evictEntryIfCurrent(serverName: string, client: Client) {
+  const current = pool.get(serverName);
+  if (current && current.client === client) {
+    pool.delete(serverName);
+    if (current.idleTimer) clearTimeout(current.idleTimer);
+    void current.client.close().catch(() => {});
+  }
+}
 
 function stableSerialize(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -273,18 +306,21 @@ function configFingerprint(config: Record<string, unknown>): string {
 }
 
 function scheduleEviction(serverName: string, entry: PoolEntry) {
+  if (entry.activeRefs > 0) return;
   if (entry.idleTimer) clearTimeout(entry.idleTimer);
   entry.idleTimer = setTimeout(async () => {
-    if (pool.get(serverName) === entry) {
+    if (pool.get(serverName) === entry && entry.activeRefs <= 0) {
       pool.delete(serverName);
       await entry.client.close().catch(() => {});
     }
   }, POOL_IDLE_TTL_MS);
+  entry.idleTimer.unref?.();
 }
 
 async function acquireServer(
   serverName: string,
   config: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<{ tools: AgentTool<TSchema>[]; entry: PoolEntry } | null> {
   const hash = configFingerprint(config);
   const existing = pool.get(serverName);
@@ -294,7 +330,21 @@ async function acquireServer(
       clearTimeout(existing.idleTimer);
       existing.idleTimer = null;
     }
+    existing.activeRefs++;
     return { tools: existing.tools, entry: existing };
+  }
+
+  const inflight = inFlightConnects.get(serverName);
+  if (inflight && inflight.hash === hash) {
+    const res = await inflight.promise;
+    if (res) {
+      res.entry.activeRefs++;
+      if (res.entry.idleTimer) {
+        clearTimeout(res.entry.idleTimer);
+        res.entry.idleTimer = null;
+      }
+    }
+    return res;
   }
 
   if (existing) {
@@ -303,17 +353,34 @@ async function acquireServer(
     await existing.client.close().catch(() => {});
   }
 
-  const connected = await connectServer(serverName, config);
-  if (!connected) return null;
+  const connectPromise = (async () => {
+    const connected = await connectServer(serverName, config, signal, (deadClient) =>
+      evictEntryIfCurrent(serverName, deadClient),
+    );
+    if (!connected) return null;
 
-  const entry: PoolEntry = {
-    client: connected.client,
-    tools: connected.tools,
-    configHash: hash,
-    idleTimer: null,
-  };
-  pool.set(serverName, entry);
-  return { tools: entry.tools, entry };
+    const entry: PoolEntry = {
+      client: connected.client,
+      tools: connected.tools,
+      configHash: hash,
+      idleTimer: null,
+      activeRefs: 0,
+      childPid: connected.childPid,
+    };
+    pool.set(serverName, entry);
+    return { tools: entry.tools, entry };
+  })().finally(() => {
+    if (inFlightConnects.get(serverName)?.promise === connectPromise) {
+      inFlightConnects.delete(serverName);
+    }
+  });
+
+  inFlightConnects.set(serverName, { hash, promise: connectPromise });
+  const result = await connectPromise;
+  if (result) {
+    result.entry.activeRefs++;
+  }
+  return result;
 }
 
 /**
@@ -323,10 +390,11 @@ async function acquireServer(
  */
 export async function connectMcpTools(
   mcpServers: Record<string, Record<string, unknown>>,
+  signal?: AbortSignal,
 ): Promise<ConnectedMcp> {
   const entries = Object.entries(mcpServers);
   const settled = await Promise.allSettled(
-    entries.map(([serverName, config]) => acquireServer(serverName, config)),
+    entries.map(([serverName, config]) => acquireServer(serverName, config, signal)),
   );
 
   const acquired: Array<{ serverName: string; entry: PoolEntry }> = [];
@@ -345,12 +413,16 @@ export async function connectMcpTools(
     toolsByServer.push({ serverName, tools: result.value.tools });
   });
 
+  let cleanedUp = false;
   return {
     tools: toolsByServer.flatMap((s) => s.tools),
     toolsByServer,
     cleanup: async () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
       for (const { serverName, entry } of acquired) {
-        if (pool.get(serverName) === entry) {
+        entry.activeRefs = Math.max(0, entry.activeRefs - 1);
+        if (pool.get(serverName) === entry && entry.activeRefs === 0) {
           scheduleEviction(serverName, entry);
         }
       }
@@ -361,9 +433,17 @@ export async function connectMcpTools(
 export function drainMcpPool() {
   for (const [, entry] of pool) {
     if (entry.idleTimer) clearTimeout(entry.idleTimer);
+    if (typeof entry.childPid === "number" && entry.childPid > 1) {
+      try {
+        process.kill(entry.childPid, "SIGKILL");
+      } catch {
+        // already exited
+      }
+    }
     entry.client.close().catch(() => {});
   }
   pool.clear();
+  inFlightConnects.clear();
 }
 
 /**

@@ -119,11 +119,16 @@ export async function runClaudeSubagent(input: {
     `${SUBAGENT_SYSTEM_PROMPT}\nWorking directory: ${input.cwd}`,
   ]);
 
-  const tools = SUBAGENT_TOOL_SCHEMAS.map((t) => ({
+  const tools = SUBAGENT_TOOL_SCHEMAS.map((t, index, arr) => ({
     name: t.name,
     description: t.description,
     input_schema: t.parameters as unknown as Anthropic.Tool.InputSchema,
+    ...(index === arr.length - 1 ? { cache_control: { type: "ephemeral" as const } } : {}),
   }));
+
+  const systemBlocks = system.map((block, index, arr) =>
+    index === arr.length - 1 ? { ...block, cache_control: { type: "ephemeral" as const } } : block,
+  );
 
   const messages: Anthropic.MessageParam[] = [
     { role: "user", content: buildSubagentUserPrompt(input.task, input.context) },
@@ -138,7 +143,7 @@ export async function runClaudeSubagent(input: {
       {
         model,
         max_tokens: Math.min(4_096, input.maxOutputTokens ?? 4_096),
-        system,
+        system: systemBlocks,
         messages,
         tools,
       },
@@ -168,34 +173,35 @@ export async function runClaudeSubagent(input: {
       break;
     }
 
-    const toolResults: Anthropic.ToolResultBlockParam[] = [];
-    for (const block of toolUses) {
-      input.signal.throwIfAborted();
-      if (!SUBAGENT_ALLOWED_TOOLS.has(block.name)) {
-        toolResults.push({
+    // All subagent tools are strictly read-only, so execute batched calls concurrently.
+    const toolResults: Anthropic.ToolResultBlockParam[] = await Promise.all(
+      toolUses.map(async (block): Promise<Anthropic.ToolResultBlockParam> => {
+        input.signal.throwIfAborted();
+        if (!SUBAGENT_ALLOWED_TOOLS.has(block.name)) {
+          return {
+            type: "tool_result",
+            tool_use_id: block.id,
+            content: `Error: Tool "${block.name}" is not allowed in read-only subagent.`,
+            is_error: true,
+          };
+        }
+        const raw = await input.executeReadOnlyTool(
+          block.name,
+          (block.input ?? {}) as Record<string, unknown>,
+          input.cwd,
+          {
+            permissionMode: "default",
+            readAllowRoots: input.readAllowRoots,
+            signal: input.signal,
+          },
+        );
+        return {
           type: "tool_result",
           tool_use_id: block.id,
-          content: `Error: Tool "${block.name}" is not allowed in read-only subagent.`,
-          is_error: true,
-        });
-        continue;
-      }
-      const raw = await input.executeReadOnlyTool(
-        block.name,
-        (block.input ?? {}) as Record<string, unknown>,
-        input.cwd,
-        {
-          permissionMode: "default",
-          readAllowRoots: input.readAllowRoots,
-          signal: input.signal,
-        },
-      );
-      toolResults.push({
-        type: "tool_result",
-        tool_use_id: block.id,
-        content: truncateToolOutput(raw, 16_000),
-      });
-    }
+          content: truncateToolOutput(raw, 16_000),
+        };
+      }),
+    );
 
     messages.push({ role: "assistant", content: response.content });
     messages.push({ role: "user", content: toolResults });
@@ -273,24 +279,28 @@ export async function runDirectSubagent(input: {
       break;
     }
 
-    for (const tc of toolCalls) {
-      input.signal.throwIfAborted();
-      const raw = SUBAGENT_ALLOWED_TOOLS.has(tc.name)
-        ? await input.executeReadOnlyTool(tc.name, tc.arguments ?? {}, input.cwd, {
-            permissionMode: "default",
-            readAllowRoots: input.readAllowRoots,
-            signal: input.signal,
-          })
-        : `Error: Tool "${tc.name}" is not allowed in read-only subagent.`;
-      messages.push({
-        role: "toolResult",
-        toolCallId: tc.id,
-        toolName: tc.name,
-        content: [{ type: "text", text: truncateToolOutput(raw, 16_000) }],
-        isError: !SUBAGENT_ALLOWED_TOOLS.has(tc.name),
-        timestamp: Date.now(),
-      });
-    }
+    // All subagent tools are strictly read-only, so execute batched calls concurrently.
+    const batchResults = await Promise.all(
+      toolCalls.map(async (tc) => {
+        input.signal.throwIfAborted();
+        const raw = SUBAGENT_ALLOWED_TOOLS.has(tc.name)
+          ? await input.executeReadOnlyTool(tc.name, tc.arguments ?? {}, input.cwd, {
+              permissionMode: "default",
+              readAllowRoots: input.readAllowRoots,
+              signal: input.signal,
+            })
+          : `Error: Tool "${tc.name}" is not allowed in read-only subagent.`;
+        return {
+          role: "toolResult" as const,
+          toolCallId: tc.id,
+          toolName: tc.name,
+          content: [{ type: "text" as const, text: truncateToolOutput(raw, 16_000) }],
+          isError: !SUBAGENT_ALLOWED_TOOLS.has(tc.name),
+          timestamp: Date.now(),
+        };
+      }),
+    );
+    messages.push(...batchResults);
   }
 
   return {

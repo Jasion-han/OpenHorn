@@ -156,7 +156,15 @@ export function resolveToolCallingStreamFirstTokenTimeoutMs(requestTimeoutMs?: n
 }
 
 function shouldRetryStatus(status: number) {
-  return status === 429 || status === 502 || status === 503 || status === 504;
+  return (
+    status === 408 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    status === 529
+  );
 }
 
 const MAX_RETRY_ATTEMPTS = 3;
@@ -172,7 +180,16 @@ async function fetchWithRetry(
   const attempts = retry ? MAX_RETRY_ATTEMPTS : 0;
   for (let attempt = 0; attempt <= attempts; attempt++) {
     signal?.throwIfAborted();
-    const response = await fetch(url, { ...init, signal });
+    let response: Response;
+    try {
+      response = await fetch(url, { ...init, signal });
+    } catch (error) {
+      if (signal?.aborted || attempt === attempts) throw error;
+      const delayMs = RETRY_BASE_DELAY_MS * 2 ** attempt;
+      const jitter = Math.random() * delayMs * 0.25;
+      await sleep(Math.min(delayMs + jitter, RETRY_MAX_DELAY_MS), signal);
+      continue;
+    }
     if (response.ok) return response;
     if (!shouldRetryStatus(response.status) || attempt === attempts) return response;
     // This response is being discarded; it must not keep a pooled connection

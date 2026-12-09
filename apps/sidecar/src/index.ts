@@ -166,6 +166,9 @@ const server = Bun.serve({
   websocket: {
     // Application-aware reaping below keeps active runs and approval waits alive.
     idleTimeout: 0,
+    // Bound native WebSocket send buffers so a stalled renderer cannot grow RAM unboundedly.
+    backpressureLimit: 4 * 1024 * 1024,
+    closeOnBackpressureLimit: true,
     open(ws) {
       wsStates.set(ws, {
         authed: false,

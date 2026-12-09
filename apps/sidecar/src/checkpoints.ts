@@ -253,7 +253,9 @@ export async function createCheckpointSession(
   await snapshotPath(home, bucket);
   await mkdir(bucket, { recursive: true, mode: 0o700 });
   await snapshotPath(home, bucket);
-  await pruneSnapshots(canonical, MAX_SNAPSHOTS_PER_WORKSPACE);
+  // Defer snapshot pruning off the agent turn TTFT critical path (avoids ~200-400
+  // sequential syscalls + manifest parses before the first LLM request).
+  void pruneSnapshots(canonical, MAX_SNAPSHOTS_PER_WORKSPACE).catch(() => {});
   const checkpointDir = path.join(bucket, runId);
   await snapshotPath(home, checkpointDir);
   await mkdir(checkpointDir, { mode: 0o700 });
