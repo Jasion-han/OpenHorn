@@ -29,6 +29,7 @@ async function tryGenerateWithChannel(
     model: resolved.modelId,
     messages: [{ role: "user", content: `${TITLE_PROMPT_PREFIX}${userPrompt.slice(0, 500)}` }],
     maxTokens: 30,
+    requestTimeoutMs: 15_000,
   });
 
   const title = response.content

@@ -90,12 +90,16 @@ async function executeDueTasks() {
 
         await settleDueTask(task, { channelId, modelId });
       } catch (err) {
-        await settleDueTask(task, { error: err instanceof Error ? err.message : String(err) });
         console.error("[scheduler] task failed:", task.id, err);
+        try {
+          await settleDueTask(task, { error: err instanceof Error ? err.message : String(err) });
+        } catch (settleErr) {
+          console.error("[scheduler] failed to settle errored task:", task.id, settleErr);
+        }
       }
     }
-  } catch {
-    // silently retry
+  } catch (err) {
+    console.error("[scheduler] tick failed:", err);
   }
   executing = false;
   if (!stopped) void scheduleNext();

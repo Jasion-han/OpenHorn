@@ -74,7 +74,9 @@ async function indexImportedMessageFts(
   const truncated = content.substring(0, 5000);
   if (!truncated.trim()) return;
   try {
-    await tx.run(sql`DELETE FROM messages_fts WHERE message_id = ${messageId}`);
+    // Imported messages always carry freshly generated unique IDs; skipping
+    // `DELETE FROM messages_fts WHERE message_id = ?` avoids an O(N) full-table
+    // FTS5 scan per row (O(N^2) across large imports) on the UNINDEXED column.
     await tx.run(
       sql`INSERT INTO messages_fts(message_id, conversation_id, content) VALUES (${messageId}, ${conversationId}, ${truncated})`,
     );

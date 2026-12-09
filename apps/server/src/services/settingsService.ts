@@ -31,10 +31,7 @@ import {
 import { saveNativeSearchConfig } from "./nativeSearchSettings";
 import { saveOpenRouterSearchConfig } from "./openRouterSearchSettings";
 import {
-  getActiveDeepSeekSearchConnection,
-  getActiveNativeSearchConnection,
-  getActiveOpenRouterSearchConnection,
-  getTavilySearchRuntimeKey,
+  getSearchRuntimeSettings,
   SEARCH_VERIFICATION_PREFIX,
   saveTavilySearchKey,
   writeSearchSelection,
@@ -95,20 +92,26 @@ export async function getSettingValues(userId: string, keys: string[]) {
     );
     out[TOOL_RUNTIME_SETTING] = connection ? JSON.stringify(connection) : "";
   }
-  if (requested.has(DEEPSEEK_SEARCH_RUNTIME)) {
-    const connection = await getActiveDeepSeekSearchConnection(userId);
-    out[DEEPSEEK_SEARCH_RUNTIME] =
-      connection?.kind === "deepseek" ? JSON.stringify(connection) : "";
-  }
-  if (requested.has(TAVILY_SEARCH_RUNTIME_KEY))
-    out[TAVILY_SEARCH_RUNTIME_KEY] = await getTavilySearchRuntimeKey(userId);
-  if (requested.has(NATIVE_SEARCH_RUNTIME)) {
-    const native = await getActiveNativeSearchConnection(userId);
-    out[NATIVE_SEARCH_RUNTIME] = native ? JSON.stringify(native) : "";
-  }
-  if (requested.has(OPENROUTER_SEARCH_RUNTIME)) {
-    const connection = await getActiveOpenRouterSearchConnection(userId);
-    out[OPENROUTER_SEARCH_RUNTIME] = connection ? JSON.stringify(connection) : "";
+  if (
+    requested.has(DEEPSEEK_SEARCH_RUNTIME) ||
+    requested.has(TAVILY_SEARCH_RUNTIME_KEY) ||
+    requested.has(NATIVE_SEARCH_RUNTIME) ||
+    requested.has(OPENROUTER_SEARCH_RUNTIME)
+  ) {
+    const runtime = await getSearchRuntimeSettings(userId);
+    if (requested.has(DEEPSEEK_SEARCH_RUNTIME)) {
+      out[DEEPSEEK_SEARCH_RUNTIME] =
+        runtime.deepseek?.kind === "deepseek" ? JSON.stringify(runtime.deepseek) : "";
+    }
+    if (requested.has(TAVILY_SEARCH_RUNTIME_KEY)) {
+      out[TAVILY_SEARCH_RUNTIME_KEY] = runtime.tavilyKey;
+    }
+    if (requested.has(NATIVE_SEARCH_RUNTIME)) {
+      out[NATIVE_SEARCH_RUNTIME] = runtime.native ? JSON.stringify(runtime.native) : "";
+    }
+    if (requested.has(OPENROUTER_SEARCH_RUNTIME)) {
+      out[OPENROUTER_SEARCH_RUNTIME] = runtime.openRouter ? JSON.stringify(runtime.openRouter) : "";
+    }
   }
   for (const key of lookupKeys) if (!requested.has(key)) delete out[key];
   return out;

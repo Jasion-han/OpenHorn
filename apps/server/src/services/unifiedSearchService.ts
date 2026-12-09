@@ -52,7 +52,7 @@ export async function unifiedSearch(userId: string, input: string): Promise<Unif
     }
     return messageFallback();
   };
-  const groups = await Promise.all([
+  const libraryFallback = () =>
     read(
       "library",
       `SELECT id, display_name AS title,
@@ -61,7 +61,51 @@ export async function unifiedSearch(userId: string, input: string): Promise<Unif
          instr(lower(display_name),lower(?2))>0 OR instr(lower(file_name),lower(?2))>0 OR
          (status='ready' AND instr(lower(text_content),lower(?2))>0)
        ) ORDER BY updated_at DESC,id LIMIT ?3`,
-    ),
+    );
+  const libraryResults = async () => {
+    if (query.length < 3) return libraryFallback();
+    try {
+      const escaped = `"${query.replaceAll('"', '""')}"`;
+      const result = await client.execute({
+        sql: `SELECT id, title, snippet FROM (
+          SELECT d.id, d.display_name AS title, '' AS snippet, d.updated_at, 1 AS prio
+          FROM library_documents d
+          WHERE d.user_id = ?1 AND d.is_current = 1
+            AND (instr(lower(d.display_name), lower(?2)) > 0 OR instr(lower(d.file_name), lower(?2)) > 0)
+          UNION ALL
+          SELECT d.id, d.display_name AS title,
+            substr(f.text, max(1, instr(lower(f.text), lower(?2)) - 50), 220) AS snippet,
+            d.updated_at, 2 AS prio
+          FROM library_chunks_fts f
+          JOIN library_documents d ON d.id = f.document_id
+          WHERE d.user_id = ?1 AND d.is_current = 1 AND d.status = 'ready'
+            AND library_chunks_fts MATCH ?3
+        )
+        GROUP BY id
+        ORDER BY MIN(prio) ASC, updated_at DESC, id
+        LIMIT ?4`,
+        args: [userId, query, escaped, PER_KIND],
+      });
+      if (result.rows.length > 0) {
+        return result.rows.map(
+          (row): UnifiedSearchResult => ({
+            kind: "library",
+            id: String(row.id),
+            title: String(row.title ?? ""),
+            snippet: String(row.snippet ?? "").slice(0, 240),
+          }),
+        );
+      }
+      // If FTS5 table is present and query is pure ASCII >= 3 chars, 0 hits means
+      // no document matches — avoid scanning multi-MB text_content blobs.
+      if (/^[a-z0-9 _-]+$/i.test(query)) return [];
+    } catch {
+      /* Older or minimal test installations may lack library_chunks_fts. */
+    }
+    return libraryFallback();
+  };
+  const groups = await Promise.all([
+    libraryResults(),
     read(
       "conversation",
       `SELECT id, title, '' AS snippet FROM conversations WHERE user_id=?1 AND instr(lower(title),lower(?2))>0 ORDER BY updated_at DESC, id LIMIT ?3`,

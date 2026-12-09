@@ -97,9 +97,20 @@ export function createVectorStore(directory: string) {
     return initialization;
   }
 
+  let cachedExistingTable: lancedb.Table | null = null;
+
+  async function openExistingTable(): Promise<lancedb.Table> {
+    if (cachedExistingTable) return cachedExistingTable;
+    const db = await getDb();
+    const table = await db.openTable(TABLE_NAME);
+    cachedExistingTable = table;
+    return table;
+  }
+
   async function addChunks(chunks: DocumentChunk[]): Promise<void> {
     if (!chunks.length) return;
     const table = await ensureTable();
+    cachedExistingTable = table;
     await table.add(chunks as unknown as Record<string, unknown>[]);
   }
 
@@ -108,9 +119,8 @@ export function createVectorStore(directory: string) {
     userId: string,
     limit = 5,
   ): Promise<DocumentChunk[]> {
-    const db = await getDb();
     try {
-      const table = await db.openTable(TABLE_NAME);
+      const table = await openExistingTable();
       const results = await table
         .search(queryVector)
         .where(`userId = '${sanitizeForWhere(userId)}'`)
@@ -118,36 +128,37 @@ export function createVectorStore(directory: string) {
         .toArray();
       return results as unknown as DocumentChunk[];
     } catch {
+      cachedExistingTable = null;
       return [];
     }
   }
 
   async function hasChunksForUser(userId: string): Promise<boolean> {
-    const db = await getDb();
     try {
-      const table = await db.openTable(TABLE_NAME);
+      const table = await openExistingTable();
       return (await table.countRows(`userId = '${sanitizeForWhere(userId)}'`)) > 0;
     } catch {
+      cachedExistingTable = null;
       return false;
     }
   }
 
   async function deleteChunksByAttachment(attachmentId: string): Promise<void> {
-    const db = await getDb();
     try {
-      const table = await db.openTable(TABLE_NAME);
+      const table = await openExistingTable();
       await table.delete(`attachmentId = '${sanitizeForWhere(attachmentId)}'`);
     } catch {
+      cachedExistingTable = null;
       /* Table might not exist yet. */
     }
   }
 
   async function deleteChunksByConversation(conversationId: string): Promise<void> {
-    const db = await getDb();
     try {
-      const table = await db.openTable(TABLE_NAME);
+      const table = await openExistingTable();
       await table.delete(`conversationId = '${sanitizeForWhere(conversationId)}'`);
     } catch {
+      cachedExistingTable = null;
       /* Table might not exist yet. */
     }
   }

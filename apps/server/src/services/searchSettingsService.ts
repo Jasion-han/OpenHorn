@@ -377,6 +377,29 @@ export async function getActiveOpenRouterSearchConnection(
   return snapshot.values[PROVIDER] === "openrouter" ? snapshot.openRouterActive : undefined;
 }
 
+/**
+ * Reads all runtime live-search credentials in a single `readSnapshot()` pass
+ * instead of repeating 4 separate DB + decryption snapshots per chat turn.
+ */
+export async function getSearchRuntimeSettings(userId: string): Promise<{
+  deepseek?: ToolConnection;
+  tavilyKey: string;
+  native?: NativeSearchConnection;
+  openRouter?: OpenRouterSearchConnection;
+}> {
+  const snapshot = await readSnapshot(userId);
+  const provider = snapshot.values[PROVIDER];
+  return {
+    deepseek: provider === "deepseek" ? snapshot.activeConnection : undefined,
+    tavilyKey:
+      snapshot.values[TAVILY_ENABLED]?.trim().toLowerCase() === "false"
+        ? ""
+        : snapshot.activeTavilyKey,
+    native: provider === "deepseek-native" ? snapshot.nativeActive?.connection : undefined,
+    openRouter: provider === "openrouter" ? snapshot.openRouterActive : undefined,
+  };
+}
+
 /** Legacy settings reads remain compatible; new writes may not enable an unverified paid route. */
 export async function assertSearchSelectionWrite(
   userId: string,

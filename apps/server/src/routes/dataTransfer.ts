@@ -19,6 +19,7 @@ import { requireLoopback } from "../utils/loopback";
 import { requireUser, type UserEnv } from "../utils/requestUser";
 
 const router = new Hono<UserEnv>();
+const MAX_PENDING_EXPORTS = 20;
 const pendingExports = new Map<
   string,
   {
@@ -27,6 +28,7 @@ const pendingExports = new Map<
     fileName: string;
     manifest: Record<string, unknown>;
     expiresAt: number;
+    timer: ReturnType<typeof setTimeout>;
   }
 >();
 
@@ -96,19 +98,31 @@ router.post("/export/backup", async (c) => {
     const { filePath, manifest } = await exportBackup(user.id, outputDir);
     const token = randomUUID();
     const fileName = path.basename(filePath);
+    while (pendingExports.size >= MAX_PENDING_EXPORTS) {
+      const oldestKey = pendingExports.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = pendingExports.get(oldestKey);
+      pendingExports.delete(oldestKey);
+      if (oldest) {
+        clearTimeout(oldest.timer);
+        void rm(oldest.filePath, { force: true }).catch(() => {});
+      }
+    }
+    const timer = setTimeout(() => {
+      const current = pendingExports.get(token);
+      if (!current) return;
+      pendingExports.delete(token);
+      void rm(current.filePath, { force: true }).catch(() => {});
+    }, 10 * 60_000);
+    timer.unref?.();
     pendingExports.set(token, {
       userId: user.id,
       filePath,
       fileName,
       manifest: manifest as unknown as Record<string, unknown>,
       expiresAt: Date.now() + 10 * 60_000,
+      timer,
     });
-    setTimeout(() => {
-      const current = pendingExports.get(token);
-      if (!current) return;
-      pendingExports.delete(token);
-      void rm(current.filePath, { force: true }).catch(() => {});
-    }, 10 * 60_000);
     return c.json({ filePath, fileName, manifest, downloadToken: token });
   } catch (error) {
     if (error instanceof BackupSizeLimitError) return c.json({ errorCode: error.code }, 413);
@@ -121,9 +135,14 @@ router.get("/export/backup/:token", async (c) => {
   const token = c.req.param("token");
   const pending = pendingExports.get(token);
   if (!pending || pending.userId !== user.id || pending.expiresAt < Date.now()) {
-    if (pending?.expiresAt < Date.now()) pendingExports.delete(token);
+    if (pending && pending.expiresAt < Date.now()) {
+      clearTimeout(pending.timer);
+      pendingExports.delete(token);
+      void rm(pending.filePath, { force: true }).catch(() => {});
+    }
     return c.json({ error: "Export not found" }, 404);
   }
+  clearTimeout(pending.timer);
   pendingExports.delete(token);
   const stream = createReadStream(pending.filePath);
   const cleanup = () => void rm(pending.filePath, { force: true }).catch(() => {});

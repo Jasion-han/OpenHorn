@@ -156,11 +156,24 @@ function readCompatibilityCache(key: string) {
   return cached.result;
 }
 
+const MAX_COMPATIBILITY_CACHE_ENTRIES = 500;
+
 function writeCompatibilityCache(key: string, result: AgentCheckResult) {
+  const now = Date.now();
+  if (compatibilityCache.size >= MAX_COMPATIBILITY_CACHE_ENTRIES) {
+    for (const [k, entry] of compatibilityCache) {
+      if (entry.expiresAt <= now) compatibilityCache.delete(k);
+    }
+    while (compatibilityCache.size >= MAX_COMPATIBILITY_CACHE_ENTRIES) {
+      const oldestKey = compatibilityCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      compatibilityCache.delete(oldestKey);
+    }
+  }
   compatibilityCache.set(key, {
     result,
     expiresAt:
-      Date.now() +
+      now +
       (result.success ? AGENT_COMPATIBILITY_SUCCESS_TTL_MS : AGENT_COMPATIBILITY_FAILURE_TTL_MS),
   });
 }

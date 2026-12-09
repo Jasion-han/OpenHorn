@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
+import { client } from "./db";
 import { bootstrapDatabase } from "./db/bootstrap";
 import artifactRoutes from "./routes/artifacts";
 import attachmentRoutes from "./routes/attachments";
@@ -21,7 +22,7 @@ import scheduledTaskRoutes from "./routes/scheduledTasks";
 import searchRoutes from "./routes/search";
 import settingsRoutes from "./routes/settings";
 import { drainAttachmentFileDeletes } from "./services/attachmentFileDeletes";
-import { startScheduler } from "./services/scheduledTaskScheduler";
+import { startScheduler, stopScheduler } from "./services/scheduledTaskScheduler";
 
 await bootstrapDatabase();
 void drainAttachmentFileDeletes().catch(() =>
@@ -109,6 +110,33 @@ if (process.env.OPENHORN_PARENT_WATCH?.trim() === "1") {
     watchTimer.unref?.();
   }
 }
+
+let shuttingDown = false;
+function gracefulShutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] received ${signal}, shutting down cleanly...`);
+  try {
+    stopScheduler();
+  } catch {
+    /* ignore */
+  }
+  try {
+    client.close();
+  } catch {
+    /* ignore */
+  }
+  process.exit(0);
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("unhandledRejection", (reason) => {
+  console.error("[server] unhandledRejection:", reason);
+});
+process.on("uncaughtException", (error) => {
+  console.error("[server] uncaughtException:", error);
+});
 
 console.log(`Server running on http://${hostname}:${port}`);
 

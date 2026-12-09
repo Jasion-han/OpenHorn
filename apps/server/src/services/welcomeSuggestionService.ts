@@ -163,6 +163,7 @@ async function tryChannel(userId: string, channelId: string, titles: string[]): 
     model: resolved.modelId,
     messages: [{ role: "user", content: buildPrompt(titles) }],
     maxTokens: 320,
+    requestTimeoutMs: 25_000,
   });
 
   return parseModelOutput(response.content ?? "");

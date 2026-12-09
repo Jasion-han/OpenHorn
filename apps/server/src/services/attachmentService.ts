@@ -71,22 +71,27 @@ function sanitizeFileName(name: string) {
   return name.replace(/[^a-zA-Z0-9._-]/g, "_");
 }
 
+let cachedResolvedDataDir: { envValue: string | undefined; cwd: string; dir: string } | null = null;
+
 export function resolveDataDir() {
-  if (process.env.OPENHORN_DATA_DIR) {
-    return process.env.OPENHORN_DATA_DIR;
+  const envDir = process.env.OPENHORN_DATA_DIR;
+  if (envDir) {
+    return envDir;
   }
 
-  const rootDataDir = join(process.cwd(), "..", "..", "data");
-  if (existsSync(rootDataDir)) {
-    return rootDataDir;
+  const cwd = process.cwd();
+  if (
+    cachedResolvedDataDir &&
+    cachedResolvedDataDir.envValue === undefined &&
+    cachedResolvedDataDir.cwd === cwd
+  ) {
+    return cachedResolvedDataDir.dir;
   }
 
-  const localDataDir = join(process.cwd(), "data");
-  if (existsSync(localDataDir)) {
-    return localDataDir;
-  }
-
-  return localDataDir;
+  const rootDataDir = join(cwd, "..", "..", "data");
+  const resolved = existsSync(rootDataDir) ? rootDataDir : join(cwd, "data");
+  cachedResolvedDataDir = { envValue: undefined, cwd, dir: resolved };
+  return resolved;
 }
 
 /**

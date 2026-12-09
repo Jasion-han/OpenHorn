@@ -1243,6 +1243,12 @@ export async function searchLibrary(
     match ? eq(libraryDocuments.revision, match.revision) : undefined,
   );
   const ftsQuery = libraryFtsQuery(words);
+  // Pure ASCII 3+ char words are matched case-insensitively and losslessly by
+  // SQLite's trigram FTS5 index on pure-ASCII chunks. Non-ASCII chunks (which
+  // may contain full-width equivalents like "Cｏｖｅｒａｇｅ") still evaluate
+  // the width-aware GLOB matcher while non-matching ASCII chunks are pruned.
+  const ftsPrunesAsciiChunks =
+    Boolean(ftsQuery) && words.every((word) => /^[a-z0-9_-]{3,}$/.test(word));
   type SearchRow = Partial<Record<keyof LibrarySourceLocation, number | null>> & {
     documentId: string;
     fileName: string;
@@ -1277,6 +1283,11 @@ export async function searchLibrary(
              ${withFts ? sql`i.document_id IS NOT NULL` : sql`0`} AS indexed_match
       FROM library_chunks c JOIN scoped d ON d.id = c.document_id AND d.status = 'ready'
       ${withFts ? sql`LEFT JOIN indexed i ON i.document_id = c.document_id AND i.chunk_index = c.chunk_index` : sql``}
+      ${
+        withFts && ftsPrunesAsciiChunks
+          ? sql`WHERE i.document_id IS NOT NULL OR length(CAST(c.text AS BLOB)) > length(c.text) OR length(CAST(coalesce(c.heading, '') AS BLOB)) > length(coalesce(c.heading, ''))`
+          : sql``
+      }
     ),
     ranked AS (
       SELECT id, document_id, chunk_score, indexed_match,
@@ -1363,11 +1374,42 @@ async function questionItem(
 }
 export async function listLibraryQuestions(userId: string): Promise<LibraryQuestion[]> {
   const rows = await db
-    .select()
+    .select({
+      question: libraryQuestions,
+      liveConversationId: conversations.id,
+      liveProjectId: projects.id,
+    })
     .from(libraryQuestions)
+    .leftJoin(
+      conversations,
+      and(eq(conversations.id, libraryQuestions.conversationId), eq(conversations.userId, userId)),
+    )
+    .leftJoin(
+      projects,
+      and(eq(projects.id, libraryQuestions.projectId), eq(projects.userId, userId)),
+    )
     .where(eq(libraryQuestions.userId, userId))
     .orderBy(desc(libraryQuestions.createdAt), libraryQuestions.id);
-  return Promise.all(rows.map(async (row) => (await questionItem(db, userId, row)).question));
+
+  return rows.map(({ question: row, liveConversationId, liveProjectId }): LibraryQuestion => {
+    const scopeAvailable = row.scopeKind === "personal" || Boolean(liveProjectId);
+    return {
+      id: row.id,
+      requestId: row.requestId,
+      scope:
+        row.scopeKind === "personal"
+          ? { kind: "personal" }
+          : { kind: "project", projectId: row.scopeProjectId ?? "unavailable" },
+      scopeAvailable,
+      conversationId: liveConversationId ?? null,
+      channelId: row.channelId,
+      modelId: row.modelId,
+      question: row.question,
+      sources: JSON.parse(row.sources),
+      prompt: row.prompt,
+      createdAt: row.createdAt.toISOString(),
+    };
+  });
 }
 export async function getLibraryQuestion(userId: string, id: string) {
   const [row] = await db

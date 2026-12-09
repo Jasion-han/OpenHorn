@@ -18,7 +18,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { createClient } from "@libsql/client";
 import { attachments, conversations, messages, projects } from "db";
-import { and, eq, inArray, lte } from "drizzle-orm";
+import { and, eq, inArray, lte, sql } from "drizzle-orm";
 import {
   GLOBAL_SYSTEM_PROMPT_SETTING_KEY,
   LOCAL_IMPORT_RUN_MAX_CONVERSATIONS,
@@ -1544,24 +1544,45 @@ async function persistSession(
   const stamps = monotonicTimestamps(session.messages);
   let imageCount = 0;
   let imagesSkipped = 0;
+  const insertedIds: string[] = [];
+
+  // Batch all message rows + FTS entries in a single transaction so importing
+  // hundreds of messages executes 1 commit instead of 2N separate fsyncs and
+  // cannot leave partial state on crash.
+  await db.transaction(async (tx) => {
+    for (let i = 0; i < session.messages.length; i++) {
+      const m = session.messages[i];
+      const id = generateId();
+      insertedIds.push(id);
+      const agentRun = buildImportedAgentRun(m.steps ?? [], m.content);
+      const content = assistantMessageContent(m.content, agentRun);
+      await tx.insert(messages).values({
+        id,
+        conversationId: session.id,
+        role: m.role,
+        content,
+        model: m.model,
+        mode: "agent",
+        agentRun,
+        usage: m.usage ? JSON.stringify(m.usage) : null,
+        createdAt: stamps[i],
+      });
+      if (content) {
+        try {
+          await tx.run(
+            sql`INSERT INTO messages_fts(message_id, conversation_id, content) VALUES (${id}, ${session.id}, ${content.substring(0, 5000)})`,
+          );
+        } catch {
+          // FTS5 table may be absent in minimal test databases.
+        }
+      }
+    }
+  });
+
   for (let i = 0; i < session.messages.length; i++) {
     const m = session.messages[i];
-    const id = generateId();
-    const agentRun = buildImportedAgentRun(m.steps ?? [], m.content);
-    const content = assistantMessageContent(m.content, agentRun);
-    await db.insert(messages).values({
-      id,
-      conversationId: session.id,
-      role: m.role,
-      content,
-      model: m.model,
-      mode: "agent",
-      agentRun,
-      usage: m.usage ? JSON.stringify(m.usage) : null,
-      createdAt: stamps[i],
-    });
-    await ftsInsert(id, session.id, content);
-    if (m.role !== "user" || !m.images?.length) continue;
+    const id = insertedIds[i];
+    if (!id || m.role !== "user" || !m.images?.length) continue;
     let skippedHere = 0;
     for (let k = 0; k < m.images.length; k++) {
       const stored = await persistUserImage(userId, session.id, id, m.images[k], k + 1);
@@ -1569,10 +1590,6 @@ async function persistSession(
       else skippedHere++;
     }
     imagesSkipped += skippedHere;
-    // The markers only go once every image is really there to look at; a
-    // prompt that was nothing but images keeps its text so the row is not blank.
-    // The message had to exist first (attachments FK onto it), so this is a
-    // second write; FTS is re-pointed to the same text.
     if (skippedHere > 0) continue;
     const cleaned = stripImagePlaceholders(m.content);
     if (cleaned === m.content || !cleaned.trim()) continue;

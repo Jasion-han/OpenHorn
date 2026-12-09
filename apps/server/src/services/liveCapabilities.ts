@@ -364,8 +364,10 @@ async function resolveWeatherContext(input: BuildLiveContextInput): Promise<Live
   url.searchParams.set("forecast_days", "1");
 
   try {
+    const timeoutSignal = AbortSignal.timeout(10_000);
+    const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
     const response = await (input.fetchImpl || DEFAULT_FETCH)(url.toString(), {
-      signal: input.signal,
+      signal,
     });
     if (!response.ok) {
       return buildOfflineResult(

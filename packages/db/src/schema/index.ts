@@ -101,7 +101,10 @@ export const channelModels = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
-  (table) => [index("channel_models_channel_idx").on(table.channelId)],
+  (table) => [
+    index("channel_models_channel_idx").on(table.channelId),
+    index("channel_models_channel_model_idx").on(table.channelId, table.modelId),
+  ],
 );
 
 export const conversations = sqliteTable(
@@ -143,6 +146,7 @@ export const conversations = sqliteTable(
   (table) => [
     index("conversations_user_idx").on(table.userId),
     index("conversations_user_updated_idx").on(table.userId, table.updatedAt),
+    index("conversations_user_title_updated_idx").on(table.userId, table.title, table.updatedAt),
     index("conversations_channel_idx").on(table.channelId),
     index("conversations_project_idx").on(table.projectId),
   ],
@@ -452,6 +456,7 @@ export const attachments = sqliteTable(
   (table) => [
     index("attachments_message_idx").on(table.messageId),
     index("attachments_conversation_idx").on(table.conversationId),
+    index("attachments_file_path_idx").on(table.filePath),
     index("attachments_session_idx").on(table.sessionId),
   ],
 );
@@ -496,19 +501,25 @@ export const scheduledTasks = sqliteTable(
   },
   (table) => [
     index("scheduled_tasks_user_idx").on(table.userId),
+    index("scheduled_tasks_user_created_idx").on(table.userId, table.createdAt),
     index("scheduled_tasks_next_run_idx").on(table.nextRunAt),
+    index("scheduled_tasks_enabled_next_run_idx").on(table.enabled, table.nextRunAt),
   ],
 );
 
 /** Intentionally independent of run history: deleting a run must not replay a click. */
-export const manualTaskReceipts = sqliteTable("manual_task_receipts", {
-  id: text("id").primaryKey(),
-  taskId: text("task_id")
-    .notNull()
-    .references(() => scheduledTasks.id, { onDelete: "cascade" }),
-  runId: text("run_id").notNull(),
-  conversationId: text("conversation_id").notNull(),
-});
+export const manualTaskReceipts = sqliteTable(
+  "manual_task_receipts",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => scheduledTasks.id, { onDelete: "cascade" }),
+    runId: text("run_id").notNull(),
+    conversationId: text("conversation_id").notNull(),
+  },
+  (table) => [index("manual_task_receipts_task_idx").on(table.taskId)],
+);
 
 export const attachmentFileDeletes = sqliteTable(
   "attachment_file_deletes",
@@ -549,6 +560,7 @@ export const scheduledTaskRuns = sqliteTable(
       table.startedAt,
     ),
     index("scheduled_task_runs_pending_idx").on(table.userId, table.status, table.startedAt),
+    index("scheduled_task_runs_status_started_idx").on(table.status, table.startedAt),
   ],
 );
 
@@ -820,6 +832,7 @@ export const libraryQuestions = sqliteTable(
   (table) => [
     uniqueIndex("library_questions_request_unique").on(table.userId, table.requestId),
     index("library_questions_user_idx").on(table.userId),
+    index("library_questions_user_created_idx").on(table.userId, table.createdAt),
     index("library_questions_project_idx").on(table.projectId),
     index("library_questions_conversation_idx").on(table.conversationId),
     index("library_questions_channel_idx").on(table.channelId),

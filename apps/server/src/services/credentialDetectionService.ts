@@ -1,13 +1,18 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type {
   CredentialProvider,
   CredentialSource,
   CredentialSourceType,
   CredentialStatus,
 } from "shared";
+
+const execFileAsync = promisify(execFile);
+const CLAUDE_CREDENTIAL_CACHE_TTL_MS = 30_000;
+let cachedClaudeCredential: { token: string | null; expiresAt: number } | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -141,31 +146,44 @@ function detectClaudeCode(): CredentialSource | null {
   }
 }
 
-function getClaudeCodeCredential(): string | null {
+async function getClaudeCodeCredential(): Promise<string | null> {
   if (process.platform !== "darwin") return null;
+  if (cachedClaudeCredential && cachedClaudeCredential.expiresAt > Date.now()) {
+    return cachedClaudeCredential.token;
+  }
   try {
     const user = process.env.USER || "";
     if (!user) return null;
-    const raw = execFileSync(
+    const { stdout } = await execFileAsync(
       "security",
       ["find-generic-password", "-a", user, "-w", "-s", "Claude Code-credentials"],
-      { stdio: "pipe", timeout: 5000 },
-    )
-      .toString()
-      .trim();
-    if (!raw) return null;
+      { timeout: 5000 },
+    );
+    const raw = stdout.trim();
+    if (!raw) {
+      cachedClaudeCredential = {
+        token: null,
+        expiresAt: Date.now() + CLAUDE_CREDENTIAL_CACHE_TTL_MS,
+      };
+      return null;
+    }
 
+    let resolved: string | null = raw;
     try {
       const parsed = JSON.parse(raw);
       if (isRecord(parsed)) {
         const oauth = isRecord(parsed.claudeAiOauth) ? parsed.claudeAiOauth : parsed;
-        if (typeof oauth.accessToken === "string") return oauth.accessToken;
-        if (typeof oauth.access_token === "string") return oauth.access_token;
+        if (typeof oauth.accessToken === "string") resolved = oauth.accessToken;
+        else if (typeof oauth.access_token === "string") resolved = oauth.access_token;
       }
     } catch {
       // Not JSON -- the raw value itself is the token.
     }
-    return raw;
+    cachedClaudeCredential = {
+      token: resolved,
+      expiresAt: Date.now() + CLAUDE_CREDENTIAL_CACHE_TTL_MS,
+    };
+    return resolved;
   } catch {
     return null;
   }
@@ -295,7 +313,7 @@ export async function getCredential(
   }
 
   if (sourceId === "cli-claude-code") {
-    const token = getClaudeCodeCredential();
+    const token = await getClaudeCodeCredential();
     if (token) return { apiKey: token };
     return {
       error: "Failed to read Claude Code credential from macOS Keychain",

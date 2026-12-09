@@ -102,6 +102,7 @@ async function generateSummary(userId: string, conversationId: string): Promise<
       model,
       messages: [{ role: "user", content: COMBINED_PROMPT + transcript }],
       maxTokens: 800,
+      requestTimeoutMs: 30_000,
     });
 
     const raw = resp.content.trim();
