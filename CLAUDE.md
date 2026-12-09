@@ -65,6 +65,7 @@ docker compose up --build                       # Server container
 - **Import shared packages by workspace name** (`import { users } from "db"`), never relative paths
 - **`packages/shared/src/types`** is the single source for server ↔ frontend DTO types
 - **Git staging:** Always `git add <path> <path>...` — never `git add .` or `git add -A` (repo has long-lived uncommitted changes)
+- **Default local launch:** Start the local dev version (`pnpm dev:server` + `pnpm dev:desktop`) by default so the workspace database (`data/openhorn.db`) is used; only launch the packaged `.app` bundle when explicitly requested
 - **Sidecar recompile:** After changing `apps/sidecar/src/`, run `pnpm --filter sidecar run compile:tauri:host` or `cargo check` will fail
 - **Chinese UI text:** Must go through `apps/desktop/src/lib/i18n/agent.ts` dictionary — no inline Chinese strings in components, no fallback strings
 - **Server tests are green** — the old `db.delete is not a function` baseline is fixed. Bun's `mock.module()` is process-global and cannot be unregistered, so any test that mocks `../db` MUST snapshot the real module at evaluation time (`{...realDbNs}`) and restore it in `afterAll`, or every later test in the process breaks. See `channelService.agent-check-baseurl.test.ts`

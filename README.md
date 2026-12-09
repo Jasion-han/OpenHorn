@@ -192,7 +192,7 @@ Before deploying or sharing:
 ## Status
 
 OpenHorn **v2.0 (macOS Apple Silicon Standalone Milestone)** is complete for local desktop and self-hosted workflows:
-- **Standalone desktop bundle**: Tauri bundles both `openhorn-sidecar` and `openhorn-server` (`pnpm --filter sidecar run compile:tauri:host && pnpm --filter server run compile:tauri:host`). On launch, the desktop host reuses an already-running local server on port `3002` or automatically starts the embedded server with persistent app-data storage and generated secrets.
+- **Standalone desktop bundle**: `pnpm build:desktop` automatically compiles both `openhorn-sidecar` and `openhorn-server` host binaries, builds the web UI, and bundles them into a standalone macOS `.app` / `.dmg`. On launch, the desktop host reuses an already-running local server on port `3002` or automatically starts the embedded server (waiting until ready) with persistent app-data storage and generated secrets.
 - **Agent Harness capabilities**:
   - Multi-engine local execution: Claude (`@anthropic-ai/sdk` + MCP), Direct (`pi-agent-core` + MCP), Codex CLI, and ACP agents.
   - Automatic context compaction (`apps/sidecar/src/agent/compaction.ts`) when long tool transcripts approach the model context window.
