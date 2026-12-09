@@ -1,10 +1,7 @@
-import { Bookmark, Pencil, RefreshCw, Trash2, Workflow } from "lucide-react";
+import { Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "ui";
-import { getChatLabel, getWorkbenchLabel } from "../../lib/i18n/agent";
-import { useChatStore } from "../../stores/chatStore";
-import { useDesktopShellStore } from "../../stores/desktopShellStore";
-import { useWorkbenchStore } from "../../stores/workbenchStore";
+import { getChatLabel } from "../../lib/i18n/agent";
 import type { Message } from "../../types/chat";
 
 function IconActionButton({
@@ -63,8 +60,6 @@ export function MessageActionBar({
   onDelete: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const saving = useChatStore((state) => state.savingMessageIds.has(message.id));
-  const unsaved = useChatStore((state) => state.isMessageUnsaved(message.id));
   const copyResetTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -103,29 +98,6 @@ export function MessageActionBar({
           <Pencil size={13} />
         </IconActionButton>
       )}
-      <IconActionButton
-        title={getWorkbenchLabel(
-          message.role === "assistant"
-            ? "workbench.actions.saveArtifact"
-            : "workbench.actions.saveRecipe",
-        )}
-        disabled={
-          isStreaming ||
-          saving ||
-          (message.role === "assistant" && unsaved) ||
-          !message.content.trim()
-        }
-        onClick={() => {
-          if (message.role === "assistant")
-            useWorkbenchStore.getState().setArtifactMessageId(message.id, message.conversationId);
-          else {
-            useWorkbenchStore.getState().setRecipeDraft(message.content);
-            useDesktopShellStore.getState().setActiveView("workbench");
-          }
-        }}
-      >
-        {message.role === "assistant" ? <Bookmark size={13} /> : <Workflow size={13} />}
-      </IconActionButton>
       <IconActionButton
         onClick={() => void handleCopy()}
         title={copied ? getChatLabel("chat.action.copied") : getChatLabel("chat.action.copy")}

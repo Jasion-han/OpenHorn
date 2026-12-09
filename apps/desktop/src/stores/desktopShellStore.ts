@@ -2,7 +2,7 @@ import type { LibrarySource, RecipeRequirements } from "shared/types";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-export type DesktopActiveView = "chat" | "settings" | "scheduled-tasks" | "workbench" | "library";
+export type DesktopActiveView = "chat" | "settings" | "scheduled-tasks" | "library";
 export type DesktopSettingsTab =
   | "general"
   | "channels"

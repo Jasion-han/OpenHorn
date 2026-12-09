@@ -46,7 +46,6 @@ import { notifyError, notifySuccess } from "../../lib/notify";
 import { useChatStore } from "../../stores/chatStore";
 import { useDesktopShellStore } from "../../stores/desktopShellStore";
 import { useScheduledTaskStore } from "../../stores/scheduledTaskStore";
-import { type RecipeScheduleHandoff, useWorkbenchStore } from "../../stores/workbenchStore";
 import { CreateTaskDialog } from "./CreateTaskDialog";
 
 const TEMPLATES: {
@@ -184,23 +183,6 @@ export function ScheduledTasksView() {
     notifyOnComplete?: boolean;
   } | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const recipeScheduleDraft = useWorkbenchStore((state) => state.recipeScheduleDraft);
-  const [recipeSchedule, setRecipeSchedule] = useState<RecipeScheduleHandoff | null>(null);
-  useEffect(() => {
-    if (!recipeScheduleDraft) return;
-    // Keep the handoff in memory until confirmation/cancellation. StrictMode
-    // may repeat this effect; consuming by deletion would lose the form.
-    setEditingTaskId(null);
-    setRecipeSchedule(recipeScheduleDraft);
-    setTemplateData({
-      title: recipeScheduleDraft.title,
-      prompt: recipeScheduleDraft.prompt,
-      frequency: "daily",
-      time: "09:00",
-      notifyOnComplete: true,
-    });
-    setDialogOpen(true);
-  }, [recipeScheduleDraft]);
   const [runningTaskIds, setRunningTaskIds] = useState<Set<string>>(new Set());
   const navigationEpoch = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: tab/filter changes invalidate a pending navigation even while the view stays mounted
@@ -260,12 +242,7 @@ export function ScheduledTasksView() {
       .map((run) => [run.taskId, run.status]),
   );
 
-  const clearRecipeHandoff = () => {
-    if (recipeSchedule) useWorkbenchStore.getState().clearRecipeSchedule(recipeSchedule.handoffId);
-    setRecipeSchedule(null);
-  };
   const handleTemplateClick = (tpl: (typeof TEMPLATES)[0]) => {
-    clearRecipeHandoff();
     setEditingTaskId(null);
     setTemplateData({
       title: tpl.title,
@@ -277,14 +254,12 @@ export function ScheduledTasksView() {
   };
 
   const handleNewTask = () => {
-    clearRecipeHandoff();
     setTemplateData(null);
     setEditingTaskId(null);
     setDialogOpen(true);
   };
 
   const handleEdit = (task: (typeof tasks)[0]) => {
-    clearRecipeHandoff();
     setEditingTaskId(task.id);
     setTemplateData({
       title: task.title,
@@ -746,7 +721,6 @@ export function ScheduledTasksView() {
             onOpenChange={(open) => {
               setDialogOpen(open);
               if (!open) {
-                clearRecipeHandoff();
                 setTemplateData(null);
                 setEditingTaskId(null);
               }
@@ -757,7 +731,6 @@ export function ScheduledTasksView() {
             initialFrequency={templateData?.frequency}
             initialTime={templateData?.time}
             initialNotifyOnComplete={templateData?.notifyOnComplete}
-            recipeSchedule={recipeSchedule}
             recipeSource={
               editingRecipe
                 ? { title: editingRecipe.spec.title, version: editingRecipe.version }

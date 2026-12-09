@@ -20,10 +20,8 @@ import {
 } from "ui";
 import { getScheduledTaskLabel } from "../../lib/i18n/agent";
 import { notifyError, notifySuccess } from "../../lib/notify";
-import { workbenchApi, workbenchError } from "../../lib/workbenchApi";
 import { useScheduledTaskStore } from "../../stores/scheduledTaskStore";
-import type { RecipeScheduleHandoff } from "../../stores/workbenchStore";
-import { DiscardChangesNotice } from "../workbench/DiscardChangesNotice";
+import { DiscardChangesNotice } from "../common/DiscardChangesNotice";
 
 const FREQUENCIES: ScheduledTaskFrequency[] = [
   "daily",
@@ -44,7 +42,6 @@ interface CreateTaskDialogProps {
   initialFrequency?: ScheduledTaskFrequency;
   initialTime?: string;
   initialNotifyOnComplete?: boolean;
-  recipeSchedule?: RecipeScheduleHandoff | null;
   recipeSource?: { title: string; version: number } | null;
 }
 
@@ -57,7 +54,6 @@ export function CreateTaskDialog({
   initialFrequency = "daily",
   initialTime = "09:00",
   initialNotifyOnComplete = true,
-  recipeSchedule,
   recipeSource,
 }: CreateTaskDialogProps) {
   const [title, setTitle] = useState(initialTitle);
@@ -73,9 +69,7 @@ export function CreateTaskDialog({
   const createTask = useScheduledTaskStore((s) => s.createTask);
   const updateTask = useScheduledTaskStore((s) => s.updateTask);
   const isEdit = !!editTaskId;
-  const source = recipeSchedule
-    ? { title: recipeSchedule.title, version: recipeSchedule.version }
-    : recipeSource;
+  const source = recipeSource;
   const lockedPrompt = !!source;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new draft/task identity must invalidate an old submit even when its visible fields match
   useEffect(() => {
@@ -97,7 +91,6 @@ export function CreateTaskDialog({
   }, [
     open,
     editTaskId,
-    recipeSchedule?.handoffId,
     initialTitle,
     initialPrompt,
     initialFrequency,
@@ -141,18 +134,6 @@ export function CreateTaskDialog({
           time,
           notifyOnComplete: notify,
         }));
-      } else if (recipeSchedule) {
-        const result = await workbenchApi.recipes.schedule(recipeSchedule.recipeId, {
-          version: recipeSchedule.version,
-          values: recipeSchedule.values,
-          frequency,
-          time,
-          title: title.trim(),
-          notifyOnComplete: notify,
-          requestId: recipeSchedule.handoffId,
-        });
-        success = !!result.task;
-        if (current() && success) await useScheduledTaskStore.getState().loadTasks();
       } else {
         success = !!(await createTask({
           title: title.trim(),
@@ -173,15 +154,11 @@ export function CreateTaskDialog({
         ),
       );
       onOpenChange(false);
-    } catch (failure) {
+    } catch {
       if (!current()) return;
-      const message = recipeSchedule
-        ? workbenchError(failure)
-        : getScheduledTaskLabel(
-            isEdit
-              ? "scheduledTask.notify.updateFailedBody"
-              : "scheduledTask.notify.createFailedBody",
-          );
+      const message = getScheduledTaskLabel(
+        isEdit ? "scheduledTask.notify.updateFailedBody" : "scheduledTask.notify.createFailedBody",
+      );
       setError(message);
       notifyError(
         getScheduledTaskLabel(
@@ -264,22 +241,6 @@ export function CreateTaskDialog({
               <p id="scheduled-recipe-locked">
                 {getScheduledTaskLabel("scheduledTask.recipe.locked")}
               </p>
-            </div>
-          ) : null}
-          {recipeSchedule?.parameters?.length ? (
-            <div className="space-y-1">
-              <p className="text-xs font-medium">
-                {getScheduledTaskLabel("scheduledTask.recipe.parameters")}
-              </p>
-              <dl className="grid max-h-32 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-y-auto text-xs text-muted-foreground">
-                {recipeSchedule.parameters.map((parameter, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: summary rows are immutable within this handoff and labels may repeat
-                  <div key={`${parameter.label}-${index}`} className="contents">
-                    <dt className="max-w-40 break-words">{parameter.label}</dt>
-                    <dd className="whitespace-pre-wrap break-words">{parameter.value}</dd>
-                  </div>
-                ))}
-              </dl>
             </div>
           ) : null}
           <div className="flex flex-col gap-1.5">

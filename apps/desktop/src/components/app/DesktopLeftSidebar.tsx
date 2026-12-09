@@ -17,7 +17,6 @@ import {
   Settings,
   Star,
   Trash2,
-  Workflow,
 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Project, UnifiedSearchResult } from "shared/types";
@@ -47,14 +46,9 @@ import { useClockTick } from "../../hooks/useClockTick";
 import { useServerConnection } from "../../hooks/useServerConnection";
 import { getDesktopBackendBase } from "../../lib/backendBase";
 import { displayConversationTitle } from "../../lib/conversationTitle";
-import {
-  formatSidebarLabel,
-  getSidebarLabel,
-  getWorkbenchLabel,
-  type SidebarLabelKey,
-} from "../../lib/i18n/agent";
+import { formatSidebarLabel, getSidebarLabel, type SidebarLabelKey } from "../../lib/i18n/agent";
 import { notifyError, notifyErrorOnce, notifySuccess } from "../../lib/notify";
-import { workbenchApi } from "../../lib/workbenchApi";
+import { unifiedSearch } from "../../lib/searchApi";
 import { useAuthStore } from "../../stores/authStore";
 import { useBackendStatusStore } from "../../stores/backendStatusStore";
 import { useChatStore } from "../../stores/chatStore";
@@ -62,7 +56,6 @@ import { useDesktopShellStore } from "../../stores/desktopShellStore";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useScheduledTaskStore } from "../../stores/scheduledTaskStore";
-import { useWorkbenchStore } from "../../stores/workbenchStore";
 import type { Conversation } from "../../types/chat";
 import { SidebarConversationGroups } from "./SidebarConversationGroups";
 import { UnifiedSearchResults } from "./UnifiedSearchResults";
@@ -411,7 +404,7 @@ export function DesktopLeftSidebar() {
     setSearchStatus("loading");
     const timer = setTimeout(async () => {
       try {
-        const { results } = await workbenchApi.search(q);
+        const { results } = await unifiedSearch(q);
         if (
           cancelled ||
           backendBase !== getDesktopBackendBase() ||
@@ -522,13 +515,11 @@ export function DesktopLeftSidebar() {
   const openSearchResult = async (result: UnifiedSearchResult) => {
     const epoch = ++searchNavigation.current;
     const view = useDesktopShellStore.getState().activeView;
-    const tab = useWorkbenchStore.getState().tab;
     const owns = () =>
       epoch === searchNavigation.current &&
       user?.id === useAuthStore.getState().user?.id &&
       backendBase === getDesktopBackendBase() &&
-      useDesktopShellStore.getState().activeView === view &&
-      useWorkbenchStore.getState().tab === tab;
+      useDesktopShellStore.getState().activeView === view;
     try {
       if (result.kind === "message" || result.kind === "conversation") {
         await loadConversations();
@@ -572,18 +563,6 @@ export function DesktopLeftSidebar() {
       } else if (result.kind === "library") {
         useLibraryStore.getState().openDocument(result.id);
         setActiveView("library");
-      } else {
-        useWorkbenchStore
-          .getState()
-          .openItem(
-            result.kind === "artifact"
-              ? "artifacts"
-              : result.kind === "recipe"
-                ? "recipes"
-                : "reviews",
-            result.id,
-          );
-        setActiveView("workbench");
       }
       setQuery("");
       setSearchOpen(false);
@@ -809,19 +788,6 @@ export function DesktopLeftSidebar() {
           </Button>
 
           <div className="flex flex-col gap-0.5">
-            <button
-              type="button"
-              onClick={() => setActiveView("workbench")}
-              className={cn(
-                "flex items-center gap-2 rounded-[10px] px-3 py-[7px] text-left text-sm transition-colors duration-100 titlebar-no-drag",
-                activeView === "workbench"
-                  ? "bg-foreground/[0.08] text-foreground"
-                  : "text-foreground/70 hover:bg-foreground/[0.04] hover:text-foreground",
-              )}
-            >
-              <Workflow size={15} className="shrink-0 text-muted-foreground" />
-              {getWorkbenchLabel("workbench.title")}
-            </button>
             <button
               type="button"
               className={cn(

@@ -10,7 +10,6 @@ import { getTauriSidecarPlatform, hasOverlayTitleBar } from "./lib/tauriBridge";
 import { useAuthStore } from "./stores/authStore";
 import { useDesktopShellStore } from "./stores/desktopShellStore";
 import { useSidecarStore } from "./stores/sidecarStore";
-import { useWorkbenchStore } from "./stores/workbenchStore";
 
 const LibraryView = lazy(() =>
   import("./components/library/LibraryView").then((m) => ({ default: m.LibraryView })),
@@ -23,19 +22,10 @@ const ScheduledTasksView = lazy(() =>
 const SettingsView = lazy(() =>
   import("./components/settings/SettingsView").then((m) => ({ default: m.SettingsView })),
 );
-const WorkbenchView = lazy(() =>
-  import("./components/workbench/WorkbenchView").then((m) => ({ default: m.WorkbenchView })),
-);
-const ArtifactSaveDialog = lazy(() =>
-  import("./components/workbench/ArtifactSaveDialog").then((m) => ({
-    default: m.ArtifactSaveDialog,
-  })),
-);
 
 export function App() {
   const activeView = useDesktopShellStore((state) => state.activeView);
   const authReady = useAuthStore((state) => state.ready);
-  const artifactMessageId = useWorkbenchStore((state) => state.artifactMessageId);
 
   useEffect(() => {
     if (hasOverlayTitleBar()) {
@@ -116,8 +106,6 @@ export function App() {
           <Suspense fallback={null}>
             {activeView === "library" ? (
               <LibraryView />
-            ) : activeView === "workbench" ? (
-              <WorkbenchView />
             ) : activeView === "settings" ? (
               <SettingsView />
             ) : (
@@ -126,15 +114,6 @@ export function App() {
           </Suspense>
         )}
       </DesktopShellLayout>
-      {artifactMessageId ? (
-        <Suspense fallback={null}>
-          <ArtifactSaveDialog
-            messageId={artifactMessageId}
-            onClose={() => useWorkbenchStore.getState().setArtifactMessageId(null)}
-            onSaved={() => useWorkbenchStore.getState().refreshArtifacts()}
-          />
-        </Suspense>
-      ) : null}
     </TooltipProvider>
   );
 }

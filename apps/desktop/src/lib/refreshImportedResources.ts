@@ -1,7 +1,6 @@
 import { useChatStore } from "../stores/chatStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useScheduledTaskStore } from "../stores/scheduledTaskStore";
-import { useWorkbenchStore } from "../stores/workbenchStore";
 
 /** Refresh metadata after a confirmed import, without starting models or scheduled runs. */
 export async function refreshImportedResources() {
@@ -11,5 +10,4 @@ export async function refreshImportedResources() {
     useProjectStore.getState().loadProjects(),
     useScheduledTaskStore.getState().loadTasks(),
   ]);
-  useWorkbenchStore.getState().refreshArtifacts();
 }
